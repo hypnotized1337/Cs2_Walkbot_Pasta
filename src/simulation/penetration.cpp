@@ -119,7 +119,7 @@ bool ballistics_t::penetration::run(const foundation::vec3& start, const foundat
 bool ballistics_t::penetration::run_seed(const foundation::vec3& origin, const foundation::vec3& input_direction,
                                          const game::player_snapshot& target, const game::skeleton_reader::data& bones,
                                          int hitbox_parts, bool allow_penetration, float minimum_damage,
-                                         int required_hitbox, result& out) const
+                                         int required_hitbox, result& out, float radius_slack) const
 {
     VESTA_PERF_SCOPE(seed_penetration);
     if (!simulation::collision().valid() || m_weapon_data.damage <= 0.0f || m_weapon_data.range <= 0.0f)
@@ -139,7 +139,8 @@ bool ballistics_t::penetration::run_seed(const foundation::vec3& origin, const f
         }
         const auto capsule = game::place_hitbox(bones.bones[box.bone], box);
         float distance{};
-        if (foundation::ray_capsule_entry(origin, direction, capsule.start, capsule.end, capsule.radius, distance) &&
+        if (foundation::ray_capsule_entry(origin, direction, capsule.start, capsule.end,
+                                          capsule.radius + radius_slack, distance) &&
             distance < target_distance)
         {
             target_distance = distance;
