@@ -5,6 +5,7 @@
 #include <ui/menu/internal.hpp>
 #include <ui/overlay/overlay.hpp>
 #include <ui/astral/icons.hpp>
+#include <ui/astral/draw.hpp>
 #include <ui/astral/widgets.hpp>
 #include <render/fonts.hpp>
 #include <render/presentation.hpp>
@@ -19,6 +20,18 @@ namespace
 constexpr float k_header_height = 50.0f;
 constexpr float k_footer_height = 26.0f;
 constexpr float k_pasta_pi = 3.14159265358979323846f;
+
+// Menu chrome identity. The footer name is the single place to relabel the signed-in user; the header reuses the
+// product name so the two can never drift apart.
+constexpr const char* k_menu_product_name = "PASTA";
+constexpr const char* k_menu_user_name = "retard";
+constexpr const char* k_menu_user_role = " / user";
+
+// Footer strip geometry in logical design pixels. The avatar disc is sized against the bar height (14 of 26) and the
+// label gap matches the reference bar's avatar-to-name spacing.
+constexpr float k_footer_inset = 13.0f;
+constexpr float k_footer_avatar_radius = 7.0f;
+constexpr float k_footer_label_gap = 7.0f;
 
 [[nodiscard]] ImVec2 pasta_point(const ImVec2 center, const float scale, const float cosine, const float sine,
                                 const float x, const float y)
@@ -189,7 +202,7 @@ void menu_t::draw_astral(float display_width, float display_height)
     header_decoration(*draw, min, {k_menu_width, k_header_height});
 
     ImGui::PushFont(astral::widgets::get().fonts.bold, 17.5f);
-    draw->AddText(min + ImVec2{17, 17}, IM_COL32_WHITE, "PASTA(retard)");
+    draw->AddText(min + ImVec2{17, 17}, IM_COL32_WHITE, k_menu_product_name);
     ImGui::SetCursorPos({0, 0});
     ImGui::InvisibleButton("##header_drag", {420, k_header_height});
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
@@ -252,11 +265,38 @@ void menu_t::draw_astral(float display_width, float display_height)
     ImGui::EndChild();
 
     draw->AddLine({min.x + 12, max.y - k_footer_height}, {max.x - 12, max.y - k_footer_height}, IM_COL32(40, 40, 40, 255));
-    push_menu_font(render::fonts().menu_regular_12);
-    draw->AddText({min.x + 13, max.y - 20}, IM_COL32(157, 157, 157, 255), "pasta");
-    const auto* page_name = render::localization::tr(labels[m_page]);
-    draw->AddText({max.x - 13 - ImGui::CalcTextSize(page_name).x, max.y - 20}, IM_COL32(157, 157, 157, 255), page_name);
-    ImGui::PopFont();
+    // Footer identity strip: a plain disc stands in for a portrait, the name is bold and the role suffix muted, as in
+    // the reference bar. The search glyph comes from the icon atlas like the tab icons.
+    const auto footer_center = max.y - k_footer_height * 0.5f;
+    const auto& footer_fonts = astral::widgets::get().fonts;
+    draw->AddCircleFilled({min.x + k_footer_inset + k_footer_avatar_radius, footer_center}, k_footer_avatar_radius,
+                          IM_COL32_WHITE, 32);
+    const auto name_left = min.x + k_footer_inset + k_footer_avatar_radius * 2.0f + k_footer_label_gap;
+    const auto name_origin = astral::draw::text_cap_centered(draw, footer_fonts.bold, 12.5f, name_left, footer_center,
+                                                             IM_COL32_WHITE, k_menu_user_name);
+    const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, k_menu_user_name);
+    astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, name_right, footer_center,
+                                    packed(k_text_muted), k_menu_user_role);
+    // Search glyph: the tab icons' atlas and their eased alpha taper (rest 0.4, hover 0.65, press 1.0), so the control
+    // reads the same at rest as the reference bar. Opening the finder lands with the widget search.
+    const ImVec2 search_center{max.x - 24.0f, footer_center};
+    ImGui::SetCursorScreenPos({max.x - 42.0f, max.y - k_footer_height});
+    ImGui::InvisibleButton("##footer_search", {30.0f, k_footer_height});
+    const auto search_hover = ImGui::IsItemHovered();
+    auto* search_storage = ImGui::GetStateStorage();
+    const auto search_state = ImGui::GetID("search_alpha");
+    const auto search_target = ImGui::IsItemActive() ? 1.0f : search_hover ? 0.65f : 0.4f;
+    const auto search_held = search_storage->GetFloat(search_state, search_target);
+    const auto search_alpha = search_held + (search_target - search_held) *
+        (1.0f - std::exp(-ImGui::GetIO().DeltaTime * 14.0f));
+    search_storage->SetFloat(search_state, search_alpha);
+    astral::widgets::get().icons.draw(draw, astral::icon_id::search, search_center,
+                                      IM_COL32(255, 255, 255, static_cast<int>(255.0f * search_alpha)));
+    if (search_hover)
+    {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::SetTooltip("%s", render::localization::tr("Search"));
+    }
     ImGui::SetCursorPos({0, 0});
     ImGui::Dummy({0, 0});
     ImGui::End();
