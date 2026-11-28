@@ -14,10 +14,10 @@ namespace
 // publishes its lock every movement tick and its aim every view step (about 4 ms), so three missed hand updates must
 // release the spray; a frozen worker must not leave the attack button held on a stale frame.
 constexpr auto k_spray_sample_max_age = std::chrono::milliseconds(12);
-// Hysteresis: the hand must be closer to start a spray than to keep one. A single threshold around the aim's normal
-// tracking error chatters the attack button on and off every few ticks.
-constexpr float k_spray_start_error = 1.5f;
-constexpr float k_spray_keep_error = 3.0f;
+// Bounds for the configurable thresholds and settle window, shared with the Walk Bot tab and the JSON clamps.
+constexpr float k_spray_error_min = 0.5f;
+constexpr float k_spray_error_max = 6.0f;
+constexpr int k_spray_settle_max_ms = 500;
 } // namespace
 void aimbot_t::reset()
 {
@@ -47,6 +47,7 @@ void aimbot_t::reset()
             m_trigger_held = false;
     }
     m_spray_weapon = 0;
+    m_spray_lock_since = {};
     m_trigger_press_shots = -1;
     m_trigger_release_time = {};
     m_seed_press_active = false;
@@ -128,7 +129,23 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
     const auto aim_fresh = fresh(g_walk_autofire_aim_at.load(std::memory_order_acquire));
     const auto aim_valid = g_walk_autofire_aim_valid.load(std::memory_order_acquire);
     const auto aim_error = g_walk_autofire_aim_error.load(std::memory_order_relaxed);
-    const auto error_limit = m_spray_state == spray_state::spraying ? k_spray_keep_error : k_spray_start_error;
+    // Hysteresis: the hand must be closer to start a spray than to keep one. A single threshold around the aim's
+    // normal tracking error chatters the attack button on and off every few ticks. Both come from the Walk Bot tab;
+    // keep is floored at start so a hand-edited config cannot release on the tick after its own start gate.
+    const auto snapshot = runtime_config();
+    const auto start_error = snapshot
+                                 ? std::clamp(snapshot->general.m_walk_bot.spray_start_error, k_spray_error_min,
+                                              k_spray_error_max)
+                                 : 1.5f;
+    const auto keep_error = snapshot
+                                ? std::clamp(snapshot->general.m_walk_bot.spray_keep_error, k_spray_error_min,
+                                             k_spray_error_max)
+                                : 3.0f;
+    const auto error_limit = m_spray_state == spray_state::spraying ? std::max(keep_error, start_error)
+                                                                    : start_error;
+    const auto settle_ms = snapshot ? std::clamp(snapshot->general.m_walk_bot.spray_settle_ms, 0, k_spray_settle_max_ms)
+                                    : 0;
+    const auto settle = std::chrono::milliseconds{settle_ms};
     // The walk bot's aim error is the only on-target test this mode uses: no extra trace, FOV or visibility pass. A
     // lock whose hand is not steering, or whose error grew past the keep threshold, releases on this tick.
     const auto on_target =
@@ -142,7 +159,19 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
     if (m_spray_state == spray_state::idle)
     {
         if (!locked || !weapon_ready || !input_ready)
+        {
+            m_spray_lock_since = {};
             return false;
+        }
+        // A lock is not a settled hand: the fight aim can cross the start threshold while it is still swinging onto
+        // the target, and a press on that passing tick spends the burst where the crosshair was. Wait until the lock
+        // has held inside the start error for the settle window. The spray owns the trigger meanwhile (true), so the
+        // per-shot triggerbot cannot split the settle with a single shot of its own.
+        const auto now = std::chrono::steady_clock::now();
+        if (m_spray_lock_since == std::chrono::steady_clock::time_point{})
+            m_spray_lock_since = now;
+        if (settle > std::chrono::milliseconds::zero() && now - m_spray_lock_since < settle)
+            return true;
         if (!input.pointer(0, 0, platform::windows::pointer_action::primary_down))
             return false;
         m_spray_state = spray_state::spraying;
@@ -180,6 +209,7 @@ void aimbot_t::end_autospray() noexcept
         return;
     m_spray_state = spray_state::idle;
     m_spray_weapon = 0;
+    m_spray_lock_since = {};
     // Nothing from this spray may survive into the next one: a pending pixel flushed after the release would move the
     // view with no button down, and a stale applied angle would be read as aim error by the next burst.
     m_rcs_applied = {};

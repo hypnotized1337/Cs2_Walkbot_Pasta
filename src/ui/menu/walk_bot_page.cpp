@@ -69,8 +69,27 @@ void menu_t::draw_walk_bot()
                                                                              walk.aim_multipoint_config);
                                         });
                        toggle_row("Autofire (Triggerbot Settings)", walk.autofire);
-                       toggle_popup_row("Spray Mode (Beta)", walk.autofire_spray, 1,
-                                        [&] { toggle_row("Spray Log (CSV)", walk.spray_log); });
+                       // The spray is the autofire held down: with Autofire off the mode has no owner for the
+                       // trigger, so its settings stay visible but the row cannot be switched on out of context.
+                       {
+                           const widget_alpha_scope spray_alpha(walk.autofire ? 1.0f : 0.55f);
+                           if (!walk.autofire)
+                               ImGui::BeginDisabled();
+                           toggle_popup_row(
+                               "Spray Mode (Beta)", walk.autofire_spray, 4,
+                               [&]
+                               {
+                                   slider_row("Settle Before First Shot (ms)", walk.spray_settle_ms, 0, 500);
+                                   slider_row("Start Error", walk.spray_start_error, 0.5f, 6.0f, "°", 0.1f);
+                                   slider_row("Keep Error", walk.spray_keep_error, 0.5f, 6.0f, "°", 0.1f);
+                                   // Keep under start would release every spray on the tick after its own gate.
+                                   if (walk.spray_keep_error < walk.spray_start_error)
+                                       walk.spray_keep_error = walk.spray_start_error;
+                                   toggle_row("Spray Log (CSV)", walk.spray_log);
+                               });
+                           if (!walk.autofire)
+                               ImGui::EndDisabled();
+                       }
                        toggle_popup_row(
                            "Rear Defense", walk.rear_defense, 5,
                            [&]

@@ -228,6 +228,11 @@ struct general_profile
         bool autofire{true};
         bool autofire_spray{false}; // beta: holds the trigger on SMGs, rifles and machine guns instead of one press per shot
         bool spray_log{false};      // opt-in: writes one CSV row per spray tick to Documents\PASTA\logs
+        // The spray presses only once the fight hand has held its error inside the start threshold for this long, so
+        // the first bullet leaves on a settled crosshair instead of while the aim still crosses the target.
+        int spray_settle_ms{60};
+        float spray_start_error{1.5f}; // degrees of aim error the lock must come inside before the spray may start
+        float spray_keep_error{3.0f};  // degrees the lock may drift to while spraying; past it the spray releases
         // Close-quarters knife: an enemy inside this range is finished with slot 3 and a secondary attack instead of
         // the gun. The AFK check keeps the bot from chasing an active player.
         bool auto_knife{false};

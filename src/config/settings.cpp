@@ -1960,6 +1960,9 @@ static void to_json(json& j, const general_profile::walk_bot& w)
              {"autofire", w.autofire},
              {"autofire_spray", w.autofire_spray},
              {"spray_log", w.spray_log},
+             {"spray_settle_ms", w.spray_settle_ms},
+             {"spray_start_error", w.spray_start_error},
+             {"spray_keep_error", w.spray_keep_error},
              {"auto_knife", w.auto_knife},
              {"auto_knife_distance", w.auto_knife_distance},
              {"auto_knife_afk_only", w.auto_knife_afk_only},
@@ -2039,6 +2042,14 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     read_field(j, "autofire", w.autofire);
     read_field(j, "autofire_spray", w.autofire_spray);
     read_field(j, "spray_log", w.spray_log);
+    read_field(j, "spray_settle_ms", w.spray_settle_ms);
+    w.spray_settle_ms = std::clamp(w.spray_settle_ms, 0, 500);
+    read_field(j, "spray_start_error", w.spray_start_error);
+    w.spray_start_error = std::isfinite(w.spray_start_error) ? std::clamp(w.spray_start_error, 0.5f, 6.0f) : 1.5f;
+    read_field(j, "spray_keep_error", w.spray_keep_error);
+    w.spray_keep_error = std::isfinite(w.spray_keep_error) ? std::clamp(w.spray_keep_error, 0.5f, 6.0f) : 3.0f;
+    // A keep threshold under the start threshold would release every spray on the tick after its own start gate.
+    w.spray_keep_error = std::max(w.spray_keep_error, w.spray_start_error);
     read_field(j, "auto_knife", w.auto_knife);
     read_field(j, "auto_knife_distance", w.auto_knife_distance);
     w.auto_knife_distance = std::isfinite(w.auto_knife_distance) ? std::clamp(w.auto_knife_distance, 80.0f, 600.0f)

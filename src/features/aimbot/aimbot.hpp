@@ -428,6 +428,9 @@ private:
     };
     spray_state m_spray_state{spray_state::idle};
     std::uintptr_t m_spray_weapon{};
+    // When the current lock first came inside the start error. The spray waits out the settle window from here, and
+    // clears it every tick the lock is absent so a passing lock cannot accumulate settle time.
+    std::chrono::steady_clock::time_point m_spray_lock_since{};
     // Opt-in spray diagnostics. A row is captured at the start of the next combat tick, so it describes the tick
     // that just ran; the file is written when the spray releases.
     struct spray_log_row
