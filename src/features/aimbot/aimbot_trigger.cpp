@@ -38,6 +38,10 @@ aimbot_t::trigger_result aimbot_t::trace_direction(const foundation::vec3& eye_p
     const auto prediction_time =
         cfg.predictive ? std::clamp(static_cast<float>(cfg.delay) * 0.001f + game::rules::simulation_step, 0.0f, 0.12f)
                        : 0.0f;
+    // How far our sampled skeleton can legitimately sit from the capsule the game traced the crosshair with: bones are
+    // read up to one tick behind the camera. A crosshair-named enemy is accepted inside this distance of its capsule.
+    constexpr auto k_crosshair_slack{3.0f};
+    constexpr auto k_max_crosshair_lead{6.0f};
 
     struct direct_candidate
     {
@@ -102,21 +106,10 @@ aimbot_t::trigger_result aimbot_t::trace_direction(const foundation::vec3& eye_p
             continue;
         }
 
-        if (cfg.predictive)
-        {
-            auto target_velocity = game::bound_memory().process.load<foundation::vec3>(
-                player.pawn + SCHEMA("C_BaseEntity", "m_vecAbsVelocity"_id));
-            if (!std::isfinite(target_velocity.x) || !std::isfinite(target_velocity.y) ||
-                !std::isfinite(target_velocity.z))
-            {
-                target_velocity = player.velocity;
-            }
-            const auto offset = target_velocity * prediction_time;
-            for (auto& bone : bones.bones)
-            {
-                bone.position += offset;
-            }
-        }
+        // The predicted lead is not applied to the geometry. Moving the traced skeleton ahead of the enemy is what
+        // left the crosshair on a moving target while every pass reported OUTSIDE_HITBOX: the visible model is the
+        // current bone, and the aim sits on it. The lead is used further down as the tolerance a crosshair-named
+        // enemy is accepted within, so prediction widens what counts as "on him" instead of aiming past him.
 
         for (const auto& hitbox : player.hitboxes)
         {
@@ -157,15 +150,15 @@ aimbot_t::trigger_result aimbot_t::trace_direction(const foundation::vec3& eye_p
         }
     }
 
-    // The walk bot's autofire: the game's own crosshair names the enemy it is fighting even when the instantaneous
-    // camera ray misses every capsule — the hand is still closing on the bone, or the punch of the last shot moved the
-    // view after the bones were read. Aim at the nearest allowed hitbox of that enemy instead of reporting no target:
-    // a lined-up enemy must never be watched without a shot.
-    auto shot_direction = direction;
+    // The game's own crosshair is the authority on what the view is on: the id comes from the same camera ray, traced
+    // server side with lag compensation. When our own capsule test crosses nothing while that ray names an enemy —
+    // the hand is still closing on the bone, the punch of the last shot moved the view after the bones were read, or
+    // the bones are a tick old — accept that enemy's nearest allowed hitbox within the distance the sample can be
+    // wrong by. The shot still leaves along the camera ray, so a crosshair that has already left him fires nothing:
+    // a lined-up enemy must never be watched without a shot, and a shot never leaves away from the crosshair.
+    auto slack{0.0f};
     if (!best.player && focus_pawn != 0)
     {
-        auto found = false;
-        auto nearest_offset = 0.0f;
         for (const auto& player : players)
         {
             if (player.pawn != focus_pawn || player.health <= 0 || player.invulnerable || !player.bones.is_valid() ||
@@ -173,6 +166,9 @@ aimbot_t::trigger_result aimbot_t::trace_direction(const foundation::vec3& eye_p
             {
                 continue;
             }
+            const auto lead = cfg.predictive ? player.velocity.length() * prediction_time : 0.0f;
+            const auto tolerance = std::clamp(std::isfinite(lead) ? lead : 0.0f, 0.0f, k_max_crosshair_lead) +
+                                   k_crosshair_slack;
             for (const auto& hitbox : player.hitboxes)
             {
                 if (hitbox.index < 0 || !player.bones.covers(hitbox.bone))
@@ -186,28 +182,15 @@ aimbot_t::trigger_result aimbot_t::trace_direction(const foundation::vec3& eye_p
                 }
                 const auto capsule =
                     game::place_hitbox(player.bones.bones[static_cast<std::size_t>(hitbox.bone)], hitbox);
-                const auto to = capsule.center() - eye_pos;
-                const auto distance = to.length();
-                if (!(distance > 1.0f) || distance >= max_range)
+                float distance{};
+                if (!foundation::ray_capsule_entry(eye_pos, direction, capsule.start, capsule.end,
+                                                   capsule.radius + tolerance, distance) ||
+                    distance >= best.distance || distance >= max_range)
                 {
                     continue;
                 }
-                // How far off the view the hitbox centre is, as the tangent of the angle: no arccosine per hitbox.
-                const auto along = to.x * direction.x + to.y * direction.y + to.z * direction.z;
-                if (along <= 0.0f)
-                {
-                    continue;
-                }
-                const auto lateral = (to - direction * along).length();
-                const auto offset = lateral / along;
-                if (found && offset >= nearest_offset)
-                {
-                    continue;
-                }
-                found = true;
-                nearest_offset = offset;
                 best = {&player, player.bones, distance, hitbox.index, hitgroup};
-                shot_direction = to / distance;
+                slack = tolerance;
             }
         }
     }
@@ -247,13 +230,14 @@ aimbot_t::trigger_result aimbot_t::trace_direction(const foundation::vec3& eye_p
     result.bones = best.bones;
     result.hitbox = best.hitbox;
     result.hitgroup = best.hitgroup;
-    result.point = eye_pos + shot_direction * best.distance;
+    result.point = eye_pos + direction * best.distance;
     if (simulation::collision().valid())
     {
         ballistics_t::penetration::result passage{};
         if (!simulation::ballistics().pen().run_seed(
-                eye_pos, shot_direction, *best.player, best.bones, hitbox_parts,
-                cfg.checks.walls == config::combat_profile::wall_policy::penetration, 1.0f, best.hitbox, passage))
+                eye_pos, direction, *best.player, best.bones, hitbox_parts,
+                cfg.checks.walls == config::combat_profile::wall_policy::penetration, 1.0f, best.hitbox, passage,
+                slack))
         {
             mark_best(trigger_debug::reason::not_visible, false);
             return {};
@@ -336,10 +320,11 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
     const auto walk_parts = walk_autofire ? g_walk_autofire_parts.load(std::memory_order_acquire) : 0;
     const auto target_parts = walk_parts ? walk_parts : cfg.hitbox_parts;
     trace.required_parts = target_parts;
-    // The pawn the game reports under the crosshair. For the walk bot's autofire that is the enemy its own hand is on,
-    // and it is what the trace falls back to when the camera ray sits a fraction of a degree off the bone. The
-    // standalone triggerbot stays strict: it may only fire at a hitbox the ray actually crosses.
-    const auto crosshair = walk_parts != 0 ? game::local_player().crosshair_id() : 0;
+    // The pawn the game reports under the crosshair. For the walk bot's autofire that is the enemy its own hand is on;
+    // for the standalone triggerbot it is the game's own answer to "what is the crosshair on", which is what the user
+    // sees. Both use it as the fallback when the camera ray sits inside the tolerance of a capsule rather than
+    // crossing it outright — the strict ray still decides every shot taken away from the crosshair.
+    const auto crosshair = game::local_player().crosshair_id();
     const auto focus_pawn = crosshair > 0 && crosshair < 0x7fff
                                 ? game::entity_index().lookup_index(static_cast<std::uint32_t>(crosshair))
                                 : std::uintptr_t{};

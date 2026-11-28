@@ -129,10 +129,13 @@ public:
         [[nodiscard]] bool run(const foundation::vec3& start, const foundation::vec3& end,
                                const game::player_snapshot& target, const game::skeleton_reader::data& bones,
                                result& out) const;
+        // radius_slack widens every hitbox capsule by the distance the sampled skeleton may be off the geometry the
+        // game itself traced. The trigger passes its crosshair tolerance so that the damage pass accepts exactly the
+        // hitbox the trace accepted; every other caller leaves it at zero, where the capsules are the real ones.
         [[nodiscard]] bool run_seed(const foundation::vec3& origin, const foundation::vec3& direction,
                                     const game::player_snapshot& target, const game::skeleton_reader::data& bones,
                                     int hitbox_parts, bool allow_penetration, float minimum_damage, int required_hitbox,
-                                    result& out) const;
+                                    result& out, float radius_slack = 0.0f) const;
         [[nodiscard]] bool can(const foundation::vec3& start, const foundation::vec3& direction,
                                float& out_damage) const;
         [[nodiscard]] float get_max_damage(int hitgroup, int target_armor, bool has_helmet, int target_team) const;
