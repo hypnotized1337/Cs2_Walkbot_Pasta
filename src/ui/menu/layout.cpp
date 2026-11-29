@@ -856,6 +856,9 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
     g_cards_y[column] += card_height + 12.0f;
+    // The card body has no scroll range of its own, so a revealed row scrolls the page to the card instead.
+    if (control_index::focus_section() == title)
+        ImGui::SetScrollHereY(0.5f);
 #else
 
     column = std::clamp(column, 0, 1);
@@ -908,6 +911,9 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(2);
     g_cards_y[column] += card_height + 14.0f;
+    // Same rule for the legacy shell: the card body cannot scroll, so the page scrolls to the card.
+    if (control_index::focus_section() == title)
+        ImGui::SetScrollHereY(0.5f);
 #endif
 }
 

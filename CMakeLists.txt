@@ -149,6 +149,7 @@ set(vesta_sources
     src/render/text/localization.cpp
     src/ui/menu/menu.cpp
     src/ui/menu/control_index.cpp
+    src/ui/menu/finder.cpp
     src/ui/menu/widgets.cpp
     src/ui/menu/layout.cpp
     src/ui/menu/popups.cpp

@@ -245,6 +245,12 @@ void menu_t::draw_astral(float display_width, float display_height)
         m_index_warmed = true;
         index_pages();
     }
+    const auto& io = ImGui::GetIO();
+    // The finder opens on Ctrl+F unless a text field already has the keyboard: typing in one must never be taken for
+    // the shortcut. ImGui's WantTextInput is the menu's own text-entry flag.
+    if (!m_finder_open && io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        open_finder();
+
     ImGui::SetCursorPos({0, k_header_height});
     ImGui::BeginChild("##astral_content", {k_menu_width, k_menu_surface_height - k_header_height - k_footer_height},
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -272,6 +278,20 @@ void menu_t::draw_astral(float display_width, float display_height)
     ImGui::PopID();
     ImGui::EndChild();
 
+    // A jumped-to row reports itself on the frame after the page switches; if two frames pass without it, the control
+    // is not being drawn right now, and the footer says so rather than leaving the id armed.
+    if (m_reveal_frames >= 0)
+    {
+        if (!control_index::pending_focus())
+            m_reveal_frames = -1;
+        else if (m_reveal_frames++ >= 2)
+        {
+            control_index::clear_focus();
+            m_reveal_frames = -1;
+            m_notice_until = ImGui::GetTime() + 2.5;
+        }
+    }
+
     draw->AddLine({min.x + 12, max.y - k_footer_height}, {max.x - 12, max.y - k_footer_height}, IM_COL32(40, 40, 40, 255));
     // Footer identity strip: a plain disc stands in for a portrait, the name is bold and the role suffix muted, as in
     // the reference bar. The search glyph comes from the icon atlas like the tab icons.
@@ -290,6 +310,8 @@ void menu_t::draw_astral(float display_width, float display_height)
     const ImVec2 search_center{max.x - 24.0f, footer_center};
     ImGui::SetCursorScreenPos({max.x - 42.0f, max.y - k_footer_height});
     ImGui::InvisibleButton("##footer_search", {30.0f, k_footer_height});
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+        open_finder();
     const auto search_hover = ImGui::IsItemHovered();
     auto* search_storage = ImGui::GetStateStorage();
     const auto search_state = ImGui::GetID("search_alpha");
@@ -305,10 +327,25 @@ void menu_t::draw_astral(float display_width, float display_height)
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         ImGui::SetTooltip("%s", render::localization::tr("Search"));
     }
+
+    if (ImGui::GetTime() < m_notice_until)
+    {
+        ImGui::PushFont(render::fonts().menu_source_18);
+        ImGui::PushStyleColor(ImGuiCol_Text, packed(k_text_muted));
+        ImGui::SetCursorScreenPos({min.x + 14.0f, max.y - k_footer_height - 18.0f});
+        ImGui::TextUnformatted(render::localization::tr("Not visible right now"));
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
+
     ImGui::SetCursorPos({0, 0});
     ImGui::Dummy({0, 0});
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(4);
+
+    // Drawn after the menu window closes so the finder owns its window: no clip rectangle from the menu and no
+    // scrolling inherited from it.
+    draw_finder(display_width, display_height);
 }
 } // namespace ui
