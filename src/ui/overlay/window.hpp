@@ -41,6 +41,9 @@ public:
     [[nodiscard]] std::uint32_t height() const;
     [[nodiscard]] std::uint32_t refresh_rate() const { return m_refresh_rate; }
     [[nodiscard]] bool visible() const { return m_visible; }
+    // Whether the game process owns the foreground window. The overlay stays visible while the menu is open, but only
+    // while this is true may it sit in the topmost band; otherwise other applications would be covered by it.
+    [[nodiscard]] bool target_is_active() const;
     [[nodiscard]] bool covers_monitor() const;
     [[nodiscard]] std::uint64_t transition_revision() const
     {

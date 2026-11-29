@@ -2,6 +2,7 @@
 #ifdef VESTA_ASTRAL_MENU
 #include "../astral/widgets.hpp"
 #endif
+#include <ui/menu/control_index.hpp>
 #include <ui/menu/library_widgets.hpp>
 #include <render/fonts.hpp>
 #include <render/presentation.hpp>
@@ -199,6 +200,28 @@ void wide_card(const char* id, const char* title, const callback_ref body, const
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(2);
+    // A wide card's title is a searchable section like any column card: take the jump, scroll the page to the card and
+    // wear the accent ring over the header band. Without this the Configs and Scripts titles were listed by the finder
+    // but had no mark of their own.
+    const auto section = control_index::section_id(title);
+    if (control_index::consume_focus(section))
+        ImGui::SetScrollHereY(0.5f);
+    const auto ring = control_index::ring_alpha(section);
+    if (ring > 0.01f)
+    {
+        // Down to the divider, not header_height from the card's outer edge: the child's top padding sits above the
+        // title, so the shorter band ended in a line straight through the title and the action buttons. Inset one
+        // pixel so the accent rides inside the card's own border instead of doubling it.
+        const auto header_min = ImVec2{body_min.x + 1.0f, body_min.y + 1.0f};
+        const auto header_max = ImVec2{body_min.x + width - 1.0f, divider_y};
+        auto wash = library_colors().accent;
+        wash.w = 0.18f * ring;
+        auto edge = library_colors().accent;
+        edge.w = 0.95f * ring;
+        auto* page_draw = ImGui::GetWindowDrawList();
+        page_draw->AddRectFilled(header_min, header_max, packed(wash), 5.0f, ImDrawFlags_RoundCornersTop);
+        page_draw->AddRect(header_min, header_max, packed(edge), 5.0f, ImDrawFlags_RoundCornersTop, 2.0f);
+    }
     g_cards_y[0] = g_cards_y[1] = top + height + 16.0f;
 }
 
@@ -206,6 +229,21 @@ float small_button_width(const char* label, const glyph icon)
 {
     const auto text = ImGui::CalcTextSize(render::localization::tr(label));
     return text.x + 24.0f + (icon != glyph::none ? 20.0f : 0.0f);
+}
+
+// A shared widget that register_dynamic named just before it drew: take the jump and mark the widget. The result is
+// either the breath ring or nothing, so reading it once per widget is free.
+void draw_dynamic_ring(ImDrawList* draw, const ImVec2 min, const ImVec2 max, const char* label, const float rounding)
+{
+    const auto ring = control_index::reveal_dynamic(label);
+    if (ring <= 0.01f)
+        return;
+    auto wash = library_colors().accent;
+    wash.w = 0.16f * ring;
+    auto edge = library_colors().accent;
+    edge.w = 0.92f * ring;
+    draw->AddRectFilled(min, max, packed(wash), rounding);
+    draw->AddRect(min, max, packed(edge), rounding, 0, 2.0f);
 }
 
 bool small_button(const char* id, const glyph icon, const char* label, const tone kind)
@@ -251,6 +289,7 @@ bool small_button(const char* id, const glyph icon, const char* label, const ton
     }
     const auto* text = render::localization::tr(label);
     draw->AddText({x, min.y + (k_small_height - ImGui::GetTextLineHeight()) * 0.5f}, ink, text);
+    draw_dynamic_ring(draw, min, max, label, k_control_rounding);
     return clicked;
 }
 
@@ -305,6 +344,7 @@ bool pill_button(const char* id, const char* label, const float width, const ton
         {min.x + std::max(6.0f, (width - text_size.x) * 0.5f), min.y + (height - text_size.y) * 0.5f + held_t},
         packed(dimmed(ink, dim)), text);
     draw->PopClipRect();
+    draw_dynamic_ring(draw, min, max, label, k_control_rounding);
     return clicked;
 }
 
@@ -323,6 +363,9 @@ bool hint_input(const char* id, const char* hint, char* buffer, const std::size_
     ImGui::SetNextItemWidth(width);
     const auto submitted = ImGui::InputTextWithHint(id, render::localization::tr(hint), buffer, size,
                                                     flags | ImGuiInputTextFlags_EnterReturnsTrue);
+    // The hint doubles as the label the index knows this field by, so a jump at "New config" marks the field.
+    draw_dynamic_ring(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), hint,
+                      k_control_rounding);
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(6);
     return submitted;
@@ -388,6 +431,20 @@ int action_menu(const char* id, const std::span<const menu_action> actions)
                   0, 1.0f);
     draw_glyph(draw, glyph::more, (button_min + button_max) * 0.5f,
                packed(dimmed(mix(library_colors().text_dim, library_colors().accent, emphasis), dim)));
+    // A jump at one of this menu's actions marks the button that opens the menu: the entries themselves only exist
+    // while the menu is open, and the first tile that owns the action takes the ring.
+    auto action_ring = 0.0f;
+    for (const auto& action : actions)
+        action_ring = std::max(action_ring, control_index::reveal_dynamic(action.label));
+    if (action_ring > 0.01f)
+    {
+        auto wash = library_colors().accent;
+        wash.w = 0.16f * action_ring;
+        auto edge = library_colors().accent;
+        edge.w = 0.92f * action_ring;
+        draw->AddRectFilled(button_min, button_max, packed(wash), k_control_rounding);
+        draw->AddRect(button_min, button_max, packed(edge), k_control_rounding, 0, 2.0f);
+    }
 
     float width = 170.0f;
     for (const auto& action : actions)

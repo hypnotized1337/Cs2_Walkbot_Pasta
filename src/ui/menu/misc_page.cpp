@@ -394,7 +394,7 @@ void menu_t::draw_misc()
         if (tab_button(tabs[i], m_misc_group == i) && m_misc_group != i)
         {
             m_misc_group = i;
-            reset_content_animation();
+            reset_subtab_animation();
         }
     }
 

@@ -969,16 +969,21 @@ void overlay_t::shutdown() noexcept
 void overlay_t::apply_capture_policy()
 {
     const auto enabled = config::general_settings.obs_bypass;
-    if (m_obs_bypass_initialized && m_obs_bypass_observed == enabled)
+    const auto menu_open = render::menu_open();
+    if (m_obs_bypass_initialized && m_obs_bypass_observed == enabled && m_capture_menu_open == menu_open)
     {
         return;
     }
 
     // WDA_EXCLUDEFROMCAPTURE keeps the layered overlay fully visible locally while
     // presenting it as transparent to supported desktop/window capture paths.
-    const auto affinity = enabled ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+    // The menu is the exception: it is what the user shares, and it is drawn in this same window, so while it is open
+    // the exclusion is lifted and a screenshot shows the menu instead of a hole. The world drawing behind it is
+    // capture-visible for as long as the menu stays open, which is the price of a single overlay window.
+    const auto affinity = enabled && !menu_open ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
     ::SetWindowDisplayAffinity(m_hwnd, affinity);
     m_obs_bypass_observed = enabled;
+    m_capture_menu_open = menu_open;
     m_obs_bypass_initialized = true;
 }
 
@@ -1156,13 +1161,68 @@ void overlay_t::synchronize_window_bounds()
     }
 }
 
+void overlay_t::apply_overlay_promotion(const bool promoted)
+{
+    if (!m_hwnd || promoted == m_overlay_promoted)
+        return;
+    m_overlay_promoted = promoted;
+    const auto style = ::GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+    if (promoted)
+    {
+        // Back in front of the game: a band window returns to SYSTEM_TOOLS, anything else to topmost, so the overlay
+        // sits over the game's own presentation the way it always has while CS2 is focused.
+        const bool band = m_window_in_band && ui::overlay_band::set_window_band(m_hwnd, ui::overlay_band::system_tools);
+        ::SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, style | static_cast<LONG_PTR>(WS_EX_TOPMOST));
+        ::SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        m_overlay_band_locked = false;
+        if (m_window_tracking_active)
+            m_window_tracker.bind_overlay(m_hwnd, band);
+        return;
+    }
+
+    // The game is unfocused. Drop the topmost band so the foreground application covers the overlay normally; the
+    // window tracker then keeps it directly above CS2, and focus returning to the game promotes it again before the
+    // next frame is presented. If the band refuses to let go, the caller hides the overlay instead of leaving it
+    // floating over the desktop. Ownership is deliberately not used: an owned window is destroyed with its owner, and
+    // CS2 closing while the menu is open must not take the overlay down with it.
+    const bool band_dropped = ui::overlay_band::set_window_band(m_hwnd, 0);
+    const auto band_error = band_dropped ? 0ul : ::GetLastError();
+    ::SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, style & ~static_cast<LONG_PTR>(WS_EX_TOPMOST));
+    ::SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    m_overlay_band_locked = m_window_in_band && !band_dropped;
+    if (m_window_in_band)
+    {
+        // The two facts that decide whether the menu can stay visible unfocused: whether the window really left the
+        // topmost band, and whether it had one to leave. Without them a report of "it still hides" cannot be told
+        // apart from a presentation or visibility failure.
+        // `target_topmost` matters as much as the band: a topmost game cannot be covered by a normal window, so the menu
+        // has no z-order position that is above CS2 but below an ordinary application, and hiding is the only honest
+        // outcome. The lines together are the whole diagnosis of "it still hides".
+        const bool target_topmost = (::GetWindowLongPtrW(m_window_tracker.target(), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        game::bound_memory().log.info(
+            "overlay demoted for an unfocused game: band={} band_released={} error={} target_topmost={}", m_window_in_band,
+            band_dropped, band_error, target_topmost);
+    }
+    if (m_window_tracking_active)
+        m_window_tracker.bind_overlay(m_hwnd, false);
+}
+
 void overlay_t::synchronize_content_visibility()
 {
+    const bool game_active = m_window_tracking_active && m_window_tracker.target_is_active();
+    // The open menu stays on screen while the game is unfocused, so the overlay gives up its place above every other
+    // application first; only while CS2 owns the foreground does it keep the topmost band.
+    apply_overlay_promotion(!render::menu_open() || game_active);
     const bool content_requested = render::menu_open() || configured_overlay_content();
     const bool suppressed = !content_requested;
     const bool target_visible = m_window_tracking_active && m_window_tracker.visible();
-    m_combat_input_ready.store(target_visible && m_presentation_attached, std::memory_order_release);
-    const bool should_show = content_requested && target_visible && m_presentation_attached;
+    // Combat input stays tied to the foreground even while the menu keeps rendering over a background game: an
+    // unfocused game must never receive synthetic mouse or key input.
+    m_combat_input_ready.store(game_active && target_visible && m_presentation_attached, std::memory_order_release);
+    // A band window that could not leave the topmost band may not be shown unfocused without covering unrelated
+    // applications, so it stays hidden there; that is the only case that keeps the old behaviour.
+    const bool should_show = content_requested && target_visible && m_presentation_attached &&
+                             (game_active || !m_overlay_band_locked);
 
     if (suppressed == m_content_suppressed && should_show == m_overlay_visible)
     {
@@ -1179,6 +1239,11 @@ void overlay_t::synchronize_content_visibility()
     }
     else
     {
+        if (render::menu_open())
+        {
+            game::bound_memory().log.info("overlay hidden with the menu open: presentation={} target_visible={} band_locked={}",
+                                          m_presentation_attached, target_visible, m_overlay_band_locked);
+        }
         ::ShowWindow(m_hwnd, SW_HIDE);
         write_overlay_lifecycle_event(diagnostics::event::content_hidden);
     }
@@ -1331,9 +1396,31 @@ void overlay_t::synchronize_menu_focus()
         m_game_menu_opened_by_overlay = false;
     }
 
+    // The menu's client rectangle, scaled through the same transform the pointer is mapped with, so the hook can tell
+    // a click on the menu from a click on the desktop. Empty while the menu has not drawn yet.
+    RECT menu_region{};
+    if (interactive)
+    {
+        ImVec2 menu_min{};
+        ImVec2 menu_max{};
+        if (ui::bound_menu().menu_bounds(menu_min, menu_max))
+        {
+            const auto display_width = static_cast<float>(m_render_width);
+            const auto display_height = static_cast<float>(m_render_height);
+            ui::bound_menu().map_pointer_to_screen(menu_min.x, menu_min.y, display_width, display_height);
+            ui::bound_menu().map_pointer_to_screen(menu_max.x, menu_max.y, display_width, display_height);
+            POINT corner_a{static_cast<LONG>(menu_min.x), static_cast<LONG>(menu_min.y)};
+            POINT corner_b{static_cast<LONG>(menu_max.x), static_cast<LONG>(menu_max.y)};
+            ::ClientToScreen(m_hwnd, &corner_a);
+            ::ClientToScreen(m_hwnd, &corner_b);
+            menu_region = RECT{corner_a.x, corner_a.y, corner_b.x, corner_b.y};
+        }
+    }
+
     set_menu_hit_testing(false);
     if (m_input_router_active)
     {
+        m_input_router.set_menu_region(menu_region, target);
         m_input_router.set_capture(capture, capture ? foreground_root : nullptr);
     }
 }

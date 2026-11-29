@@ -76,6 +76,10 @@ constexpr design k_design[static_cast<std::size_t>(icon_id::count)] = {
     { 16.0f, 18.0f }, // lightning
 };
 
+// The reference tab bar draws its glyphs about a tenth larger than the authored design boxes with the same rounded
+// stroke. Scaling at raster time keeps every SDF's absolute coordinates (and therefore its centring) intact.
+constexpr float k_glyph_scale = 1.12f;
+
 [[nodiscard]] float gear_sdf(vec2 p, float cx, float body, float tooth_center, vec2 tooth_half, float hole) noexcept
 {
     const vec2 q = subtract(p, vec2{ cx, cx });
@@ -170,13 +174,15 @@ constexpr design k_design[static_cast<std::size_t>(icon_id::count)] = {
 void rasterize(icon_id icon, float scale, unsigned char* dst, int pitch, int w, int h)
 {
     const design& design = k_design[static_cast<std::size_t>(icon)];
-    const float ox = (static_cast<float>(w) - design.w * scale) * 0.5f;
-    const float oy = (static_cast<float>(h) - design.h * scale) * 0.5f;
+    const float effective = scale * k_glyph_scale;
+    const float ox = (static_cast<float>(w) - design.w * effective) * 0.5f;
+    const float oy = (static_cast<float>(h) - design.h * effective) * 0.5f;
     for (int y = 0; y < h; ++y) {
         unsigned char* row = dst + y * pitch;
         for (int x = 0; x < w; ++x) {
-            const vec2 p{ (static_cast<float>(x) + 0.5f - ox) / scale, (static_cast<float>(y) + 0.5f - oy) / scale };
-            const float coverage = std::clamp(0.5f - sdf(icon, p) * scale, 0.0f, 1.0f);
+            const vec2 p{ (static_cast<float>(x) + 0.5f - ox) / effective,
+                          (static_cast<float>(y) + 0.5f - oy) / effective };
+            const float coverage = std::clamp(0.5f - sdf(icon, p) * effective, 0.0f, 1.0f);
             row[x * 4 + 0] = 255;
             row[x * 4 + 1] = 255;
             row[x * 4 + 2] = 255;
@@ -212,8 +218,8 @@ void icon_atlas::build(float density)
     for (std::size_t i = 0; i < m_entries.size(); ++i) {
         const design& d = k_design[i];
         entry& e = m_entries[i];
-        e.w = static_cast<int>(std::ceil(d.w * density)) + 2;
-        e.h = static_cast<int>(std::ceil(d.h * density)) + 2;
+        e.w = static_cast<int>(std::ceil(d.w * k_glyph_scale * density)) + 2;
+        e.h = static_cast<int>(std::ceil(d.h * k_glyph_scale * density)) + 2;
         if (x + e.w + kPad > atlas_w) {
             x = 0;
             y += row_h + kPad;

@@ -1,4 +1,5 @@
 #include <ui/overlay/window.hpp>
+#include <render/presentation.hpp>
 
 #include <dwmapi.h>
 
@@ -322,7 +323,9 @@ void CALLBACK window_tracker::event_callback(HWINEVENTHOOK, const DWORD event, c
         DWORD foreground_process{};
         if (window)
             ::GetWindowThreadProcessId(window, &foreground_process);
-        if (foreground_process != tracker->m_process_id)
+        // Same rule as calculate_visibility: the open menu keeps drawing while the game is unfocused, everything else
+        // hides the moment the foreground leaves CS2.
+        if (foreground_process != tracker->m_process_id && !render::menu_open())
             tracker->m_force_hidden_pending.store(true, std::memory_order_release);
         tracker->m_visibility_pending.store(true, std::memory_order_relaxed);
         tracker->m_z_order_pending.store(true, std::memory_order_relaxed);
@@ -435,6 +438,16 @@ bool window_tracker::refresh_geometry(bool& changed)
     return true;
 }
 
+bool window_tracker::target_is_active() const
+{
+    const HWND foreground = ::GetForegroundWindow();
+    if (!m_target || !foreground)
+        return false;
+    DWORD process{};
+    ::GetWindowThreadProcessId(foreground, &process);
+    return process == m_process_id;
+}
+
 bool window_tracker::calculate_visibility() const
 {
     if (!m_target || width() == 0 || height() == 0)
@@ -457,7 +470,11 @@ bool window_tracker::calculate_visibility() const
     DWORD foreground_process{};
     if (foreground)
         ::GetWindowThreadProcessId(foreground, &foreground_process);
-    if (foreground_process != m_process_id)
+    // A closed menu only draws over the game, so losing the foreground hides it. The open menu is the exception: it
+    // keeps rendering while the game is unfocused, which is only safe because the overlay leaves the topmost band at
+    // that moment (overlay_t::apply_overlay_promotion), so other applications cover it instead of the reverse.
+    // Minimized, hidden and cloaked targets still hide through the checks above and below.
+    if (foreground_process != m_process_id && !render::menu_open())
         return false;
 
     // Minimized windows use a sentinel near -32000 even briefly after foreground
@@ -477,6 +494,12 @@ bool window_tracker::calculate_visibility() const
     {
         return false;
     }
+
+    // The open menu is exempt from the exclusive-fullscreen heuristics below. Those exist so a HUD is not left drawing a
+    // stale frame over a game that is switching presentation modes; they say nothing about whether a menu the player
+    // asked for may stay on screen while the game is in the background.
+    if (render::menu_open())
+        return true;
 
     const auto extended_style = static_cast<DWORD_PTR>(::GetWindowLongPtrW(m_target, GWL_EXSTYLE));
     const bool has_dxgi_proxy = (m_dxgi_proxy && ::IsWindow(m_dxgi_proxy)) || find_dxgi_proxy_window(m_process_id);

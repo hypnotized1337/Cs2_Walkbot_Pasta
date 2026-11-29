@@ -22,6 +22,9 @@ public:
     void draw();
     void map_pointer_to_layout(float& x, float& y, float display_width, float display_height) const noexcept;
     void map_pointer_to_screen(float& x, float& y, float display_width, float display_height) const noexcept;
+    // The shell's rectangle in layout coordinates. The overlay turns it into a screen rect so the pointer belongs to
+    // the menu over the menu and to the desktop everywhere else.
+    [[nodiscard]] bool menu_bounds(ImVec2& min, ImVec2& max) const noexcept;
     void close() noexcept
     {
         m_open.store(false, std::memory_order_release);
@@ -33,6 +36,7 @@ public:
         // and its animation starts from collapsed the next time the menu opens.
         m_finder_query[0] = '\0';
         m_finder_field_anim = 0.0f;
+        m_finder_scroll = 0.0f;
     }
     [[nodiscard]] bool is_open() const noexcept
     {
@@ -60,6 +64,8 @@ private:
     void draw_misc();
     void draw_configs();
     void reset_content_animation();
+    // Sub-tab switches animate the content under the strip, never the strip itself.
+    void reset_subtab_animation();
     void index_pages();
     void draw_finder_field();
     void draw_finder(float display_width, float display_height);
@@ -85,6 +91,8 @@ private:
     int m_index_probe_subtab{};
     // The footer field's open amount, 0 collapsed to 1 settled; the plate widens out of the glyph on it.
     float m_finder_field_anim{};
+    // Pixels the result slot is scrolled down. The slot is drawn in the page window, so it owns its offset.
+    float m_finder_scroll{};
     // Where the field and its glyph were drawn this frame: the list hangs from the one, and a click can be told from
     // the other without asking ImGui, since both live in the menu window and not in a window of their own.
     ImVec2 m_finder_field_min{};
@@ -97,9 +105,6 @@ private:
     // Frames spent waiting for a jumped-to row to draw; negative when no jump is pending. The footer notice shows for
     // a moment when the row never came.
     int m_reveal_frames{-1};
-    double m_notice_until{};
-    // Wording of the footer notice while m_notice_until is in the future; null keeps the default sentence.
-    const char* m_notice_text{};
     bool m_finder_focus_pending{};
     // Ctrl+F pressed again while the finder is up: the field takes the keyboard and its text is selected, so the next
     // keystroke replaces the query instead of appending to it.
@@ -107,6 +112,10 @@ private:
     char m_finder_query[64]{};
     int m_finder_selection{};
     float m_content_animation{1.0f};
+    // Shell page pop: 0 right after a page switch, eased to 1 over ~0.24 s. `children_only` leaves the page's own
+    // drawing (the sub-tab strip) still and animates just the content children.
+    float m_page_pop{1.0f};
+    bool m_pop_children_only{};
     float m_visual_editor_animation{};
     bool m_preview_orbiting{};
     int m_guide_step{};

@@ -16,6 +16,10 @@ struct created_window
     DWORD error{};  // last error of the failed band attempt (0 if it succeeded or was not tried)
 };
 
+// Moves an existing window into `band` (0 is the desktop band). Used to leave the topmost band while the game is
+// unfocused, so ordinary applications can cover the overlay. Undocumented like the rest; false on any failure.
+[[nodiscard]] bool set_window_band(HWND window, DWORD band) noexcept;
+
 // Creates the overlay window in the band; on any failure creates the same window in the desktop band
 // (WS_EX_TOPMOST is added only for the band window). Never throws; `window` is null only if both attempts fail.
 [[nodiscard]] created_window create_window(DWORD ex_style, LPCWSTR window_class, LPCWSTR title, DWORD style, int x,

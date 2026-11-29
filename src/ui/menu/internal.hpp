@@ -559,7 +559,7 @@ public:
     row_tip_panel_scope& operator=(const row_tip_panel_scope&) = delete;
 };
 
-void toggle_control(bool& value);
+void toggle_control(bool& value, const char* index_label = nullptr);
 
 void toggle_row(const char* label, bool& value);
 

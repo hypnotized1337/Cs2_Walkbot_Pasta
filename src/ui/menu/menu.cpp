@@ -56,9 +56,32 @@ void menu_t::map_pointer_to_screen(float& x, float& y, const float display_width
     y = origin.y + (y - origin.y) * scale;
 }
 
+bool menu_t::menu_bounds(ImVec2& min, ImVec2& max) const noexcept
+{
+    // Keyed on the shell, not on is_open(): the first-run guide is a window of its own and must not inherit the
+    // bounds of a menu that closed earlier. Nothing is drawn on the first frame of an open either, so the caller
+    // keeps the pointer on the game side for that one frame.
+    if (!m_open.load(std::memory_order_acquire))
+        return false;
+    min = g_menu_min;
+    max = g_menu_max;
+    return max.x > min.x && max.y > min.y;
+}
+
 void menu_t::reset_content_animation()
 {
     m_content_animation = 0.0f;
+    // Not exactly zero: the reset happens on the same frame the new page submits its vertices, and a literal zero would
+    // spend that whole frame fully transparent, which reads as a blink on a 60 Hz display rather than as a pop.
+    m_page_pop = 0.06f;
+    m_pop_children_only = false;
+}
+
+void menu_t::reset_subtab_animation()
+{
+    m_content_animation = 0.0f;
+    m_page_pop = 0.06f;
+    m_pop_children_only = true;
 }
 
 void menu_t::poll_hotkey()

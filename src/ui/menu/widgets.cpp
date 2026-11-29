@@ -61,7 +61,7 @@ void from_imvec(const ImVec4& value, render::draw::rgba& color)
     color.a = static_cast<std::uint8_t>(std::clamp(value.w, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
-void toggle_control(bool& value)
+void toggle_control(bool& value, const char* index_label)
 {
     // Source checkbox: a square with a one-pixel black ring, no travel or thumb. The hit target stays 24px high
     // so it lines up with the neighbouring fields.
@@ -73,6 +73,7 @@ void toggle_control(bool& value)
         value = !value;
 
     const auto raw_min = ImGui::GetItemRectMin();
+    const auto raw_max = ImGui::GetItemRectMax();
 #if defined(VESTA_ASTRAL_MENU)
     constexpr auto astral_box_size = 16.0f;
     const auto box_min = ImVec2{raw_min.x + 2.0f, raw_min.y + 4.0f};
@@ -126,6 +127,25 @@ void toggle_control(bool& value)
     }
     draw->AddRect(box_min, box_max, hovered ? packed(k_border_light) : packed(k_outline_dark), 0.0f, 0, 1.0f);
 #endif
+    // A switch a page registered by label (the Lua page's "Enabled") takes the jump here.
+    if (index_label != nullptr)
+    {
+        const auto ring = control_index::reveal_dynamic(index_label);
+        if (ring > 0.01f)
+        {
+#if defined(VESTA_ASTRAL_MENU)
+            const auto accent = astral_palette().accent;
+#else
+            const auto accent = k_accent;
+#endif
+            auto wash = accent;
+            wash.w = 0.16f * ring;
+            auto edge = accent;
+            edge.w = 0.92f * ring;
+            draw->AddRectFilled(raw_min, raw_max, packed(wash), 4.0f);
+            draw->AddRect(raw_min, raw_max, packed(edge), 4.0f, 0, 2.0f);
+        }
+    }
 }
 
 void toggle_row(const char* label, bool& value)
@@ -233,12 +253,36 @@ void draw_dropdown_chevron(ImDrawList* draw, ImVec2 center, ImU32 color, float o
     draw->AddLine(middle, right, color, 1.55f);
 }
 
+// A popup option the finder jumped to takes the accent ring inside its list. The option is not a row, so it carries its
+// own mark here rather than through the shared row helpers.
+void draw_option_ring(ImDrawList* draw, const ImVec2 min, const ImVec2 max, const float ring)
+{
+    if (ring <= 0.01f)
+        return;
+#if defined(VESTA_ASTRAL_MENU)
+    const auto accent = astral_palette().accent;
+#else
+    const auto accent = k_accent;
+#endif
+    auto wash = accent;
+    wash.w = 0.16f * ring;
+    auto edge = accent;
+    edge.w = 0.92f * ring;
+    draw->AddRectFilled(min, max, packed(wash), 3.0f);
+    draw->AddRect(min, max, packed(edge), 3.0f, 0, 2.0f);
+}
+
 void select_row(const char* label, int& value, std::span<const char* const> options)
 {
     if (control_index::probing())
     {
         begin_row(label, 0.0f);
         end_row();
+        // The entries live in the row's dropdown, so they are recorded against it: the finder can then list every
+        // option by name ("Cornered", "Full") and the jump opens this dropdown to reach it.
+        const control_index::popup_scope popup{label};
+        for (const auto* option : options)
+            control_index::register_dynamic(option);
         return;
     }
     if (options.empty())
@@ -255,6 +299,8 @@ void select_row(const char* label, int& value, std::span<const char* const> opti
     }
 
     begin_row(label, control_width);
+    if (control_index::popup_requested())
+        ImGui::OpenPopup("##options");
     const auto index = std::clamp(value, 0, static_cast<int>(options.size()) - 1);
     ImGui::InvisibleButton("##select_button", {control_width, control_height});
 #if defined(VESTA_ASTRAL_MENU)
@@ -313,6 +359,7 @@ void select_row(const char* label, int& value, std::span<const char* const> opti
     if (ImGui::BeginPopup("##options", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                            ImGuiWindowFlags_NoBackground))
     {
+        const control_index::popup_scope popup{label};
 #if defined(VESTA_ASTRAL_MENU)
         ImGui::BeginDisabled(disabled);
 #endif
@@ -332,6 +379,7 @@ void select_row(const char* label, int& value, std::span<const char* const> opti
             pointer_cursor_if_hovered();
             const auto option_min = ImGui::GetItemRectMin();
             const auto option_max = ImGui::GetItemRectMax();
+            const auto option_entry = control_index::register_dynamic(options[i]);
             const auto selected = value == i;
 #if defined(VESTA_ASTRAL_MENU)
             const auto& palette = astral_palette();
@@ -366,6 +414,7 @@ void select_row(const char* label, int& value, std::span<const char* const> opti
                                 selected ? IM_COL32(12, 12, 14, 255) : packed(k_text_main),
                                 render::localization::tr(options[i]));
 #endif
+            draw_option_ring(popup_draw, option_min, option_max, control_index::reveal_ring(option_entry));
             if (ImGui::IsItemClicked())
             {
                 value = i;
@@ -389,6 +438,11 @@ void multiselect_row(const char* label, int& mask, std::span<const std::pair<con
     {
         begin_row(label, 0.0f);
         end_row();
+        // Each checkbox of the multiselect is a named control of its own ("Misses", "Head", ...), recorded under the
+        // row whose popup holds it, so a search can reach it.
+        const control_index::popup_scope popup{label};
+        for (const auto& option : options)
+            control_index::register_dynamic(option.first);
         return;
     }
     if (options.empty())
@@ -398,6 +452,8 @@ void multiselect_row(const char* label, int& mask, std::span<const std::pair<con
     constexpr auto control_height = 24.0f;
     constexpr auto option_height = 24.0f;
     begin_row(label, control_width);
+    if (control_index::popup_requested())
+        ImGui::OpenPopup("##multi_options");
 
     std::string summary{};
     if ((mask & all_mask) == all_mask)
@@ -466,6 +522,7 @@ void multiselect_row(const char* label, int& mask, std::span<const std::pair<con
     if (ImGui::BeginPopup("##multi_options", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                                  ImGuiWindowFlags_NoBackground))
     {
+        const control_index::popup_scope popup{label};
 #if defined(VESTA_ASTRAL_MENU)
         ImGui::BeginDisabled(disabled);
 #endif
@@ -484,6 +541,7 @@ void multiselect_row(const char* label, int& mask, std::span<const std::pair<con
             pointer_cursor_if_hovered();
             const auto option_min = ImGui::GetItemRectMin();
             const auto option_max = ImGui::GetItemRectMax();
+            const auto option_entry = control_index::register_dynamic(options[i].first);
             const auto bit = options[i].second;
             const auto selected = (mask & bit) != 0;
 #if defined(VESTA_ASTRAL_MENU)
@@ -535,6 +593,7 @@ void multiselect_row(const char* label, int& mask, std::span<const std::pair<con
                                 packed(selected ? k_text_main : k_text_muted),
                                 render::localization::tr(options[i].first));
 #endif
+            draw_option_ring(popup_draw, option_min, option_max, control_index::reveal_ring(option_entry));
             if (ImGui::IsItemClicked())
                 mask ^= bit; // toggle, keep popup open
             ImGui::PopID();

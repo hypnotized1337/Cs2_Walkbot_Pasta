@@ -15,4 +15,12 @@ namespace diagnostics
 [[nodiscard]] bool take_previous_crash(const std::filesystem::path& directory = {}) noexcept;
 
 [[nodiscard]] bool install_crash_recorder(const std::filesystem::path& directory = {}) noexcept;
+
+// Covers the aborts the SEH filter never sees because they are not exceptions: std::terminate (a noexcept violation or
+// an exception nobody caught) and, in Debug, a failed assertion or CRT check. Each writes one `abort` or `reported`
+// record into the same crash.log: the exception text when there is one, then the frames as module+offset lines. In Debug
+// the same frames are also resolved through the PDB next to the executable into function and file:line lines, so a
+// record names the failing site without a debugger. Failure to open the log is ignored; the process then continues its
+// normal abort path. Never throws.
+void install_abort_recorder() noexcept;
 } // namespace diagnostics

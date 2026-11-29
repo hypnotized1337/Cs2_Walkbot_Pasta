@@ -32,10 +32,17 @@ struct entry
     std::string page;
     std::string subtab;
     std::string section;
+    // Every enclosing section, outermost first. The innermost alone is not enough to tell two rows apart when the same
+    // card title ("DETAILS", "Glow") appears under different parents; the finder shows the whole chain.
+    std::vector<std::string> sections;
     std::string label;
     // Owning row of a control drawn inside that row's popup, empty otherwise.
     std::string owner;
     ImGuiID owner_id{};
+    // The whole popup chain, outermost first, ending with `owner`. A row two popups deep cannot be drawn until every
+    // ancestor is open, so a jump arms all of them, not just the immediate owner.
+    std::vector<std::string> owners;
+    std::vector<ImGuiID> owner_ids;
     // Recorded while a disabled scope is open (Walk Bot off, no config folder): the finder still lists the row, marked.
     bool locked{};
     level kind{level::control};
@@ -85,7 +92,7 @@ private:
 };
 
 // Armed by a jump into popup content; the owning helper opens its popup once, then the request is gone. The owner is
-// the row id the helper has just recorded.
+// the row id the helper has just recorded. Calls accumulate: a nested target arms every ancestor in its chain.
 void request_popup(ImGuiID owner_id);
 [[nodiscard]] bool popup_requested();
 
@@ -111,10 +118,22 @@ public:
 
 // Jump: the finder arms one id; the page that owns it scrolls it into view once, then a short pulse marks it.
 void focus(ImGuiID id);
+// A second target that must light up together with the primary: content drawn inside the owning row's popup marks both
+// the row that was searched for and the row that owns it, so neither the feature nor its container is lost.
+void focus_detail(ImGuiID id);
 [[nodiscard]] bool consume_focus(ImGuiID id);
 [[nodiscard]] bool pending_focus();
 void clear_focus();
+// Clears the pending id and any ring still breathing: a jump that marks nothing (a page or a tab) replaces the previous
+// reveal entirely instead of leaving the old row to ring on a page the player has already left.
+void clear_reveal();
 [[nodiscard]] float ring_alpha(ImGuiID id);
+// Rows a page draws itself (runtime content: a config name) never call consume_focus: this takes the armed jump on the
+// frame the row draws and answers the same breath ring_alpha would.
+[[nodiscard]] float reveal_ring(ImGuiID id);
+// The same, for a shared widget (button, switch, input) that was registered by its label: the widget has no row id of
+// its own, so it recomputes the id register_dynamic made and marks itself when that is what the finder is waiting for.
+[[nodiscard]] float reveal_dynamic(const char* label);
 
 // Section of the row being revealed right now, for one frame: a card whose title matches scrolls itself into view, so
 // a row near a card's bottom is not left outside the page's visible area.

@@ -191,7 +191,11 @@ ImVec4 to_imvec(const render::draw::rgba& color)
 
 float approach(float current, float target, float duration)
 {
-    const auto step = duration > 0.0f ? ImGui::GetIO().DeltaTime / duration : 1.0f;
+    // Capped at one 60 Hz frame. The frame that builds a freshly switched page runs long, and letting that single frame
+    // advance the whole step made every ease on that page -- card heights above all -- jump ahead in one go, on exactly
+    // the pages (Aimbot, Triggerbot) whose cards change size when the weapon group changes.
+    const auto frame = std::min(ImGui::GetIO().DeltaTime, 1.0f / 60.0f);
+    const auto step = duration > 0.0f ? frame / duration : 1.0f;
     return current + (target - current) * std::clamp(step, 0.0f, 1.0f);
 }
 
@@ -625,12 +629,21 @@ void end_row()
         if (ring > 0.01f)
         {
             const auto* row_window = ImGui::GetCurrentWindow();
-            const auto min = ImVec2{ImGui::GetItemRectMin().x - 6.0f, ImGui::GetItemRectMin().y - 2.0f};
+            // Nudged down a couple of pixels: the row's label and controls sit a little below the middle of the
+            // registered height, so a box centred on that height read as riding high over the text.
+            constexpr auto k_ring_offset_y = 4.0f;
+            const auto min = ImVec2{ImGui::GetItemRectMin().x - 6.0f,
+                                    ImGui::GetItemRectMin().y - 2.0f + k_ring_offset_y};
             const auto max = ImVec2{row_window->Pos.x + ImGui::GetWindowContentRegionMax().x + 6.0f,
-                                    ImGui::GetItemRectMax().y + 2.0f};
-            auto tint = k_accent;
-            tint.w = 0.85f * ring;
-            row_window->DrawList->AddRect(min, max, packed(tint), 4.0f, 0, 1.5f);
+                                    ImGui::GetItemRectMax().y + 2.0f + k_ring_offset_y};
+            // The same flash the Astral rows wear: a filled accent wash plus a hard edge, blinking on and off. A
+            // hairline outline on its own was too quiet to notice on a page that was just switched in.
+            auto wash = k_accent;
+            wash.w = 0.26f * ring;
+            auto edge = k_accent;
+            edge.w = 0.95f * ring;
+            row_window->DrawList->AddRectFilled(min, max, packed(wash), 4.0f);
+            row_window->DrawList->AddRect(min, max, packed(edge), 4.0f, 0, 2.0f);
         }
     }
     // Shown after the control so the Astral tooltip replaces any debug-path one drawn during the row rather than
@@ -828,7 +841,9 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     auto [it, inserted] = g_card_height_animations.try_emplace(card_id, target_height);
     if (!inserted)
         it->second = approach(it->second, target_height, 0.16f);
-    const auto card_height = std::ceil(it->second);
+    // Left fractional on purpose: snapping the eased height to whole pixels stepped the cards down a row at a time
+    // underneath the page pop, which is what made Aim and Trigger feel rougher than the tabs with fixed-height cards.
+    const auto card_height = it->second;
     const auto card_min = ImVec2{g_cards_origin.x + column * (g_cards_width + 12.0f),
                                 g_cards_origin.y + g_cards_y[column]};
     const auto card_max = card_min + ImVec2{g_cards_width, card_height};
@@ -860,8 +875,24 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     g_cards_y[column] += card_height + 12.0f;
     // The card body has no scroll range of its own, so a revealed row scrolls the page to the card instead, and a jump
     // at the card title scrolls to the card itself.
-    if (control_index::focus_section() == title || control_index::consume_focus(card_entry_id))
+    const bool section_revealed = control_index::focus_section() == title;
+    const bool section_jumped = control_index::consume_focus(card_entry_id);
+    if (section_revealed || section_jumped)
         ImGui::SetScrollHereY(0.5f);
+    // A card title the finder picked wears the same accent breath as a row, laid over its header band. A section is a
+    // searchable control too -- "Triggerbot Core" is a name players look for, and until now the jump only scrolled it.
+    const auto section_ring = control_index::ring_alpha(card_entry_id);
+    if (section_ring > 0.01f)
+    {
+        auto wash = context.pal.accent;
+        wash.w = 0.20f * section_ring;
+        auto edge = context.pal.accent;
+        edge.w = 0.95f * section_ring;
+        const ImVec2 top{card_min.x + 1.0f, card_min.y + 1.0f};
+        const ImVec2 bottom{card_max.x - 1.0f, card_min.y + header_height - 1.0f};
+        draw->AddRectFilled(top, bottom, packed(wash), 5.0f, ImDrawFlags_RoundCornersTop);
+        draw->AddRect(top, bottom, packed(edge), 5.0f, ImDrawFlags_RoundCornersTop, 2.0f);
+    }
 #else
 
     column = std::clamp(column, 0, 1);

@@ -7,7 +7,18 @@ namespace
 using create_in_band_fn = HWND(WINAPI*)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE,
                                         LPVOID, DWORD);
 using get_window_band_fn = BOOL(WINAPI*)(HWND, PDWORD);
+using set_window_band_fn = BOOL(WINAPI*)(HWND, HWND, DWORD);
 } // namespace
+
+bool set_window_band(const HWND window, const DWORD band) noexcept
+{
+    if (!window)
+        return false;
+    const HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+    const auto set_band =
+        user32 ? reinterpret_cast<set_window_band_fn>(::GetProcAddress(user32, "SetWindowBand")) : nullptr;
+    return set_band != nullptr && set_band(window, nullptr, band) != FALSE;
+}
 
 created_window create_window(DWORD ex_style, LPCWSTR window_class, LPCWSTR title, DWORD style, int x, int y, int width,
                              int height, HINSTANCE instance) noexcept
