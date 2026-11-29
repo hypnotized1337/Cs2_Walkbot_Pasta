@@ -318,28 +318,9 @@ void menu_t::draw_astral(float display_width, float display_height)
     const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, k_menu_user_name);
     astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, name_right, footer_center,
                                     packed(k_text_muted), k_menu_user_role);
-    // Search glyph: the tab icons' atlas and their eased alpha taper (rest 0.4, hover 0.65, press 1.0), so the control
-    // reads the same at rest as the reference bar. Opening the finder lands with the widget search.
-    const ImVec2 search_center{max.x - 24.0f, footer_center};
-    ImGui::SetCursorScreenPos({max.x - 42.0f, max.y - k_footer_height});
-    ImGui::InvisibleButton("##footer_search", {30.0f, k_footer_height});
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
-        open_finder();
-    const auto search_hover = ImGui::IsItemHovered();
-    auto* search_storage = ImGui::GetStateStorage();
-    const auto search_state = ImGui::GetID("search_alpha");
-    const auto search_target = ImGui::IsItemActive() ? 1.0f : search_hover ? 0.65f : 0.4f;
-    const auto search_held = search_storage->GetFloat(search_state, search_target);
-    const auto search_alpha = search_held + (search_target - search_held) *
-        (1.0f - std::exp(-ImGui::GetIO().DeltaTime * 14.0f));
-    search_storage->SetFloat(search_state, search_alpha);
-    astral::widgets::get().icons.draw(draw, astral::icon_id::search, search_center,
-                                      IM_COL32(255, 255, 255, static_cast<int>(255.0f * search_alpha)));
-    if (search_hover)
-    {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        ImGui::SetTooltip("%s", render::localization::tr("Search"));
-    }
+    // Search control: the finder's field grows out of this glyph and carries it along, so the bar has one widget in
+    // that corner instead of a field floating in a popup over the menu.
+    draw_finder_field();
 
     if (ImGui::GetTime() < m_notice_until)
     {

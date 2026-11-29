@@ -21,20 +21,44 @@ using namespace ui::menu::detail;
 namespace
 {
 constexpr float k_finder_width = 460.0f;
-constexpr float k_finder_height = 372.0f;
+constexpr float k_finder_min_height = 120.0f;
+constexpr float k_finder_max_height = 380.0f;
 // Two lines per row: the label, then where it lives. The height is a constant so nothing measures text per frame.
 constexpr float k_result_height = 34.0f;
-constexpr float k_field_height = 26.0f;
-constexpr float k_finder_footer_gap = 34.0f;
+// The query field lives in the footer bar now: it grows out of the glyph, right edge pinned inside the bar, left edge
+// travelling left, a bar-height plate with rounded corners.
+constexpr float k_query_width = 200.0f;
+constexpr float k_query_height = 20.0f;
+constexpr float k_query_rounding = 4.0f;
+constexpr float k_query_text_size = 12.5f;
+constexpr float k_query_pad_x = 7.0f;
+constexpr float k_query_right_inset = 10.0f;
+constexpr float k_query_anim_time = 0.22f;
+constexpr float k_query_clear_width = 16.0f;
+// Footer bar height and glyph size, kept in step with the Astral footer strip in astral/menu.cpp.
+constexpr float k_finder_bar_height = 26.0f;
+constexpr float k_query_icon_gap = 16.0f;
+constexpr float k_query_icon_hit = 30.0f;
+// Air between the field's top edge and the list's bottom edge.
+constexpr float k_finder_gap_above = 8.0f;
+constexpr float k_window_pad = 10.0f;
+constexpr float k_header_height = 18.0f;
+constexpr float k_header_gap = 6.0f;
+// Height kept for the empty-query hint and the starting words, so the list opens to a size before it has rows.
+constexpr float k_hint_height = 96.0f;
 // The list is a scrolling table: past thirty rows nobody reads, they scroll.
 constexpr int k_max_results = 30;
 constexpr float k_result_icon_size = 15.0f;
 constexpr float k_result_text_x = 30.0f;
 // Icons cost a glyph draw per row; this is the one switch that turns them off if a weak machine ever drops a frame.
 constexpr bool k_result_icons = true;
-// Seconds the open animation takes to settle; the popup slides up a few pixels while it fades in.
+// Seconds the open animation takes to settle; the list slides up a few pixels while it fades in.
 constexpr float k_finder_anim_time = 0.10f;
 constexpr float k_finder_slide = 8.0f;
+// The caret soft-blinks: bright where a keystroke left it, dim but still visible at the far end of the cycle.
+constexpr float k_caret_period = 1.1f;
+constexpr float k_caret_min_alpha = 0.25f;
+constexpr float k_caret_width = 1.0f;
 
 [[nodiscard]] char lower_char(const char value)
 {
@@ -238,6 +262,18 @@ void menu_t::open_finder()
     control_index::set_recording(true);
 }
 
+void menu_t::close_finder()
+{
+    // Collapsing keeps the field on screen for the length of its reverse animation, so only the open state, the query
+    // and the index recording end here; the footer draws the field out on its own.
+    m_finder_open = false;
+    m_finder_query[0] = '\0';
+    m_finder_selection = 0;
+    m_finder_focus_pending = false;
+    m_finder_select_all = false;
+    control_index::set_recording(false);
+}
+
 void menu_t::jump_to(const control_index::entry& item)
 {
     // A stale or hand-made entry lands on the footer notice instead of switching the menu to nothing.
@@ -298,8 +334,7 @@ void menu_t::jump_to(const control_index::entry& item)
             }
         }
     }
-    m_finder_open = false;
-    control_index::set_recording(false);
+    close_finder();
     // The row draws from the next frame with this id pending: it scrolls itself into view and wears the ring for a
     // moment. If no row takes it, the shell reports that instead of leaving the id waiting forever. Content inside a
     // popup highlights the row that owns it and asks that row to open its popup, since the popup cannot open itself.
@@ -319,23 +354,169 @@ void menu_t::jump_to(const control_index::entry& item)
     }
 }
 
+void menu_t::draw_finder_field()
+{
+    const auto& context = astral::widgets::get();
+    const auto& pal = context.pal;
+    auto* draw = ImGui::GetWindowDrawList();
+
+    const auto delta = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
+    m_finder_field_anim =
+        std::clamp(m_finder_field_anim + (m_finder_open ? 1.0f : -1.0f) * delta / k_query_anim_time, 0.0f, 1.0f);
+    // Ease-out: the plate leaves the glyph quickly and settles, so opening and closing read as one movement rather
+    // than a linear wipe.
+    const auto grow = 1.0f - std::pow(1.0f - m_finder_field_anim, 3.0f);
+
+    // Right edge pinned inside the bar, left edge travelling: the glyph rides the left edge so icon and field never
+    // cross. Collapsed, the glyph sits exactly where the footer strip always put it.
+    const auto bar_center = g_menu_max.y - k_finder_bar_height * 0.5f;
+    const auto right = g_menu_max.x - k_query_right_inset;
+    m_finder_field_min = ImVec2{right - k_query_width * grow, bar_center - k_query_height * 0.5f};
+    m_finder_field_max = ImVec2{right, bar_center + k_query_height * 0.5f};
+    const auto icon_center = ImVec2{m_finder_field_min.x - k_query_icon_gap, bar_center};
+    m_finder_icon_min = ImVec2{icon_center.x - k_query_icon_hit * 0.5f, g_menu_max.y - k_finder_bar_height};
+    m_finder_icon_max = ImVec2{icon_center.x + k_query_icon_hit * 0.5f, g_menu_max.y};
+
+    // The glyph keeps the footer's eased taper (rest 0.45, hover 0.7, press 1) and stays brightest while the finder is
+    // up, so the corner reads as one control in both states.
+    ImGui::SetCursorScreenPos(m_finder_icon_min);
+    ImGui::InvisibleButton("##footer_search",
+                           ImVec2{m_finder_icon_max.x - m_finder_icon_min.x, m_finder_icon_max.y - m_finder_icon_min.y});
+    const auto icon_hover = ImGui::IsItemHovered();
+    const auto icon_target = ImGui::IsItemActive() ? 1.0f : icon_hover ? 0.7f : (m_finder_open ? 1.0f : 0.45f);
+    auto* storage = ImGui::GetStateStorage();
+    const auto alpha_id = ImGui::GetID("##footer_search_alpha");
+    const auto alpha_held = storage->GetFloat(alpha_id, icon_target);
+    const auto icon_alpha = alpha_held + (icon_target - alpha_held) * (1.0f - std::exp(-delta * 14.0f));
+    storage->SetFloat(alpha_id, icon_alpha);
+    if (icon_hover)
+    {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (!m_finder_open)
+            ImGui::SetTooltip("%s", render::localization::tr("Search"));
+    }
+    // The glyph toggles: opening grows the field out of it, a second click folds the field and its query away.
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+    {
+        if (m_finder_open)
+            close_finder();
+        else
+            open_finder();
+    }
+
+    // The plate is drawn here instead of left to InputText so its edges land exactly on the animated rect; the fill is
+    // the menu's own input colour, which is a little lighter than the bar.
+    if (m_finder_field_anim > 0.0f)
+        draw->AddRectFilled(m_finder_field_min, m_finder_field_max, packed(pal.frame), k_query_rounding);
+
+    if (m_finder_open && m_finder_field_anim > 0.0f)
+    {
+        auto* font = context.fonts.bold != nullptr ? context.fonts.bold : context.fonts.regular;
+        // Ctrl+F pressed while the finder is up re-focuses the field with its text selected, so typing starts over.
+        if (m_finder_focus_pending)
+        {
+            ImGui::SetKeyboardFocusHere();
+            m_finder_focus_pending = false;
+            // The caret starts its blink bright at the focus, not wherever the last keystroke left it.
+            m_finder_typed_at = ImGui::GetTime();
+        }        auto flags = ImGuiInputTextFlags{0};
+        if (m_finder_select_all)
+            flags |= ImGuiInputTextFlags_AutoSelectAll;
+        const auto clear_shown = m_finder_query[0] != '\0';
+        ImGui::SetCursorScreenPos(m_finder_field_min);
+        ImGui::SetNextItemWidth(m_finder_field_max.x - m_finder_field_min.x -
+                                (clear_shown ? k_query_clear_width + 4.0f : 0.0f));
+        ImGui::PushFont(font, k_query_text_size);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2{k_query_pad_x, (k_query_height - k_query_text_size) * 0.5f});
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, k_query_rounding);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4{0.0f, 0.0f, 0.0f, 0.0f});
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4{0.0f, 0.0f, 0.0f, 0.0f});
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4{0.0f, 0.0f, 0.0f, 0.0f});
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0f, 1.0f, 1.0f, 1.0f});
+        auto selection = ImGui::ColorConvertU32ToFloat4(packed(pal.accent));
+        selection.w = 0.35f;
+        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, selection);
+        // ImGui's caret switches on and off; this field fades its own, so the stock one is kept invisible.
+        ImGui::PushStyleColor(ImGuiCol_InputTextCursor, ImVec4{0.0f, 0.0f, 0.0f, 0.0f});
+        // No hint: the footer glyph and its tooltip are the placeholder.
+        ImGui::InputText("##finder_query", m_finder_query, sizeof(m_finder_query), flags);
+        const auto edited = ImGui::IsItemEdited();
+        const auto active = ImGui::IsItemActive();
+        const auto field_item_min = ImGui::GetItemRectMin();
+        const auto field_item_max = ImGui::GetItemRectMax();
+        const auto text_start = field_item_min.x + ImGui::GetStyle().FramePadding.x;
+        // Own caret: thin, drawn at the same offset ImGui draws the text from, and it fades to faint rather than
+        // clicking off, so the eye keeps its place while typing.
+        if (active && font != nullptr)
+        {
+            if (ImGui::IsItemActivated())
+                m_finder_typed_at = ImGui::GetTime();
+            if (auto* state = ImGui::GetInputTextState(ImGui::GetItemID()))
+            {
+                const auto length = static_cast<int>(std::strlen(m_finder_query));
+                const auto caret = std::clamp(state->GetCursorPos(), 0, length);
+                const auto prefix = font->CalcTextSizeA(k_query_text_size, FLT_MAX, 0.0f, m_finder_query,
+                                                        m_finder_query + caret).x;
+                const auto caret_x = std::floor(text_start - state->Scroll.x + prefix);
+                const auto phase =
+                    static_cast<float>(ImGui::GetTime() - m_finder_typed_at) * 6.2831853f / k_caret_period;
+                const auto caret_alpha = k_caret_min_alpha + (1.0f - k_caret_min_alpha) * (0.5f + 0.5f * std::cos(phase));
+                draw->PushClipRect(ImVec2{field_item_min.x + 3.0f, m_finder_field_min.y},
+                                   ImVec2{field_item_max.x - 2.0f, m_finder_field_max.y}, true);
+                draw->AddRectFilled(ImVec2{caret_x, m_finder_field_min.y + 4.0f},
+                                    ImVec2{caret_x + k_caret_width, m_finder_field_max.y - 4.0f},
+                                    IM_COL32(255, 255, 255, static_cast<int>(255.0f * caret_alpha)));
+                draw->PopClipRect();
+            }
+        }
+        ImGui::PopStyleColor(6);
+        ImGui::PopStyleVar(3);
+        ImGui::PopFont();
+        m_finder_select_all = false;
+        if (edited)
+        {
+            m_finder_selection = 0;
+            m_finder_typed_at = ImGui::GetTime();
+        }
+        // The clear button owns the right end of the plate, so the text box stops short of it when there is text.
+        if (clear_shown)
+        {
+            const auto clear_min = ImVec2{m_finder_field_max.x - k_query_clear_width - 2.0f, m_finder_field_min.y};
+            ImGui::SetCursorScreenPos(clear_min);
+            ImGui::InvisibleButton("##finder_clear", ImVec2{k_query_clear_width, k_query_height});
+            const auto clear_hover = ImGui::IsItemHovered();
+            if (clear_hover)
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+            {
+                m_finder_query[0] = '\0';
+                m_finder_selection = 0;
+                m_finder_typed_at = ImGui::GetTime();
+                m_finder_focus_pending = true;
+            }
+            if (context.fonts.regular != nullptr)
+                astral::draw::text_cap_centered(
+                    draw, context.fonts.regular, 11.0f, clear_min.x + k_query_clear_width * 0.5f,
+                    m_finder_field_min.y + k_query_height * 0.5f, packed(clear_hover ? pal.text : pal.text_dim), "×");
+        }
+    }
+
+    context.icons.draw(draw, astral::icon_id::search, icon_center,
+                       IM_COL32(255, 255, 255, static_cast<int>(255.0f * icon_alpha)));
+}
+
 void menu_t::draw_finder(const float display_width, const float display_height)
 {
     (void)display_width;
     (void)display_height;
     // The popup keeps drawing for the length of the fade after it closes; only then does it cost nothing again.
-    if (!m_finder_open && m_finder_anim <= 0.0f)
-    {
-        m_finder_anim = 0.0f;
-        control_index::set_recording(false);
-        return;
-    }
-
     const auto& context = astral::widgets::get();
     const auto& pal = context.pal;
 
-    // Anchored to the footer's right side, near the glyph that opens it, and above the footer so the bar stays visible.
-    // The popup eases up into place on open and settles back down on close: same curve, same k_finder_anim_time.
+    // Anchored to the field: right edge on the field's, bottom edge just above it, so the field and the glyph stay
+    // visible while the list is open. It eases up into place on open and settles back down on close.
     const auto live = m_finder_open;
     const auto delta = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
     m_finder_anim = std::clamp(m_finder_anim + (live ? 1.0f : -1.0f) * delta / k_finder_anim_time, 0.0f, 1.0f);
@@ -345,38 +526,9 @@ void menu_t::draw_finder(const float display_width, const float display_height)
         return;
     }
     const auto ease = m_finder_anim * m_finder_anim * (3.0f - 2.0f * m_finder_anim);
-    const auto anchor =
-        ImVec2{g_menu_max.x - 14.0f, g_menu_max.y - k_finder_footer_gap + (1.0f - ease) * k_finder_slide};
-    ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2{1.0f, 1.0f});
-    ImGui::SetNextWindowBgAlpha(ease);
-    ImGui::SetNextWindowSize({k_finder_width, k_finder_height}, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{10.0f, 10.0f});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{6.0f, 6.0f});
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, packed(pal.popup));
-    ImGui::PushStyleColor(ImGuiCol_Border, packed(pal.popup_border));
-    ImGui::PushStyleColor(ImGuiCol_Text, packed(pal.text));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, packed(pal.frame));
-    ImGui::PushStyleColor(ImGuiCol_CheckMark, packed(pal.accent));
-    ImGui::Begin("##control_finder", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    // The menu behind is dimmed by four rectangles around the finder rather than one over it, so the finder's own
-    // surface is never painted over.
-    {
-        auto* dim = ImGui::GetWindowDrawList();
-        // The dim rides the same curve as the popup, so the menu brightens back while the finder fades out.
-        const auto dim_color = ImGui::GetColorU32(ImVec4{0.0f, 0.0f, 0.0f, 0.45f * ease});
-        const auto win_min = ImGui::GetWindowPos();
-        const auto win_max = win_min + ImGui::GetWindowSize();
-        dim->AddRectFilled(g_menu_min, {g_menu_max.x, win_min.y}, dim_color);
-        dim->AddRectFilled({g_menu_min.x, win_max.y}, g_menu_max, dim_color);
-        dim->AddRectFilled({g_menu_min.x, win_min.y}, {win_min.x, win_max.y}, dim_color);
-        dim->AddRectFilled({win_max.x, win_min.y}, {g_menu_max.x, win_max.y}, dim_color);
-    }
-
+    // The matches are settled before the window exists: the list's height follows the row count, so no row is ever
+    // clipped by a size that was picked before the table was known.
     const auto needle = normalized(m_finder_query);
     // The page the menu is on wins ties, and with an empty field it wins outright: the first rows then answer "what can
     // I touch here" before offering the rest of the menu.
@@ -405,9 +557,65 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     const auto matched = static_cast<int>(found.size());
     if (found.size() > static_cast<std::size_t>(k_max_results))
         found.resize(static_cast<std::size_t>(k_max_results));
+    const auto count = static_cast<int>(found.size());
+
+    // Right edge on the field's, bottom edge above it, so the field stays visible while the list is open. The list is
+    // only as tall as its rows, capped, and never taller than the room above the field: past that it scrolls.
+    const auto row_height = needle.empty() ? k_hint_height : static_cast<float>(count) * k_result_height;
+    auto height = k_window_pad * 2.0f + k_header_height + k_header_gap + row_height;
+    height = std::clamp(height, k_finder_min_height, k_finder_max_height);
+    height =
+        std::max(std::min(height, m_finder_field_min.y - k_finder_gap_above - g_menu_min.y - k_window_pad), 72.0f);
+    // Closing clears the query, which would otherwise resize the panel to the hint height on its way out; the last
+    // open height is kept so the fade is a fade and not a snap.
+    if (live)
+        m_finder_height = height;
+    else
+        height = m_finder_height;
+    const auto width = std::min(k_finder_width, m_finder_field_max.x - g_menu_min.x - 12.0f);
+    const auto anchor =
+        ImVec2{m_finder_field_max.x, m_finder_field_min.y - k_finder_gap_above + (1.0f - ease) * k_finder_slide};
+    ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2{1.0f, 1.0f});
+    ImGui::SetNextWindowBgAlpha(ease);
+    ImGui::SetNextWindowSize({width, height}, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{10.0f, 10.0f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{6.0f, 6.0f});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, packed(pal.popup));
+    ImGui::PushStyleColor(ImGuiCol_Border, packed(pal.popup_border));
+    ImGui::PushStyleColor(ImGuiCol_Text, packed(pal.text));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, packed(pal.frame));
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, packed(pal.accent));
+    ImGui::Begin("##control_finder", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    // The menu behind is dimmed by four rectangles around the finder rather than one over it, so the finder's own
+    // surface is never painted over.
+    {
+        auto* dim = ImGui::GetWindowDrawList();
+        // The dim rides the same curve as the popup, so the menu brightens back while the finder fades out.
+        const auto dim_color = ImGui::GetColorU32(ImVec4{0.0f, 0.0f, 0.0f, 0.45f * ease});
+        const auto win_min = ImGui::GetWindowPos();
+        const auto win_max = win_min + ImGui::GetWindowSize();
+        dim->AddRectFilled(g_menu_min, {g_menu_max.x, win_min.y}, dim_color);
+        dim->AddRectFilled({g_menu_min.x, win_max.y}, g_menu_max, dim_color);
+        dim->AddRectFilled({g_menu_min.x, win_min.y}, {win_min.x, win_max.y}, dim_color);
+        dim->AddRectFilled({win_max.x, win_min.y}, {g_menu_max.x, win_max.y}, dim_color);
+    }
+
+    // Fading out: the panel keeps its place and draws no rows, so closing does not flash the empty-query hint on its way
+    // out. Everything below only runs while the finder is open.
+    if (!live)
+    {
+        ImGui::End();
+        ImGui::PopStyleColor(5);
+        ImGui::PopStyleVar(4);
+        return;
+    }
 
     auto moved = false;
-    const auto count = static_cast<int>(found.size());
     m_finder_selection = count == 0 ? 0 : std::clamp(m_finder_selection, 0, count - 1);
     if (count > 0)
     {
@@ -437,7 +645,9 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     }
     ImGui::PopStyleColor();
 
-    const auto list_height = ImGui::GetContentRegionAvail().y - k_field_height - ImGui::GetStyle().ItemSpacing.y;
+    // The list is the only content left in the window: the field lives in the footer, so it takes the rest of the
+    // height and scrolls beyond it.
+    const auto list_height = ImGui::GetContentRegionAvail().y;
     // The jump is copied by value and applied after the popup closes: switching pages while the list that produced the
     // click is still being read would rebuild the index and the layout under it.
     auto pending = control_index::entry{};
@@ -584,45 +794,8 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     }
     ImGui::EndChild();
 
-    // The field sits at the bottom of the popup, under the results, and takes the keyboard when the finder opens.
-    if (m_finder_focus_pending)
-    {
-        ImGui::SetKeyboardFocusHere();
-        m_finder_focus_pending = false;
-    }
-    auto field_flags = ImGuiInputTextFlags_None;
-    // Ctrl+F pressed while the finder is up re-focuses the field with its text selected, so typing starts over.
-    if (m_finder_select_all)
-        field_flags |= ImGuiInputTextFlags_AutoSelectAll;
-    // The clear button owns the right end of the field, so the text box stops short of it.
-    const auto clear_width = k_field_height;
-    if (live)
-    {
-        ImGui::SetNextItemWidth(-(clear_width + 6.0f));
-        ImGui::InputTextWithHint("##finder_query", render::localization::tr("Search controls"), m_finder_query,
-                                 sizeof(m_finder_query), field_flags);
-        ImGui::SameLine(0.0f, 6.0f);
-        if (m_finder_query[0] != '\0')
-        {
-            if (ImGui::Button("×", {clear_width, 0.0f}))
-            {
-                m_finder_query[0] = '\0';
-                m_finder_selection = 0;
-                m_finder_focus_pending = true;
-            }
-        }
-        else
-            ImGui::Dummy({clear_width, ImGui::GetFrameHeight()});
-    }
-    else
-    {
-        // Fading out: the query stays readable, the field takes nothing.
-        ImGui::PushStyleColor(ImGuiCol_Text, packed(pal.text_dim));
-        ImGui::TextUnformatted(m_finder_query[0] != '\0' ? m_finder_query : render::localization::tr("Search controls"));
-        ImGui::PopStyleColor();
-    }
-    m_finder_select_all = false;
-
+    // The field is in the footer now, so the popup holds nothing but the list. Esc collapses it; the query is cleared
+    // with it, so a mistyped query costs one key.
     if (!jump_pending && !took_suggestion && live && count > 0 &&
         (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)))
     {
@@ -630,29 +803,18 @@ void menu_t::draw_finder(const float display_width, const float display_height)
         jump_pending = true;
     }
     else if (!jump_pending && live && ImGui::IsKeyPressed(ImGuiKey_Escape))
-    {
-        // Esc clears the field first and closes on the next press, so a mistyped query costs one key, not the popup.
-        if (m_finder_query[0] != '\0')
-        {
-            m_finder_query[0] = '\0';
-            m_finder_selection = 0;
-            m_finder_focus_pending = true;
-        }
-        else
-            m_finder_open = false;
-    }
+        close_finder();
 
     const auto over_finder = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
     ImGui::End();
-    // A click elsewhere in the menu puts the finder away. The footer strip keeps its own hit area so the glyph that
-    // opens the finder does not open and close it in the same frame.
+    // A click anywhere but the field, its glyph and this list collapses the finder. The glyph toggles it itself, so its
+    // hit area is left out: opening it there must not read as a click outside on the same frame.
     if (m_finder_open && !jump_pending && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !over_finder &&
-        ImGui::GetIO().MousePos.y < g_menu_max.y - 26.0f)
+        !ImGui::IsMouseHoveringRect(m_finder_field_min, m_finder_field_max) &&
+        !ImGui::IsMouseHoveringRect(m_finder_icon_min, m_finder_icon_max))
     {
-        m_finder_open = false;
+        close_finder();
     }
-    if (!m_finder_open)
-        control_index::set_recording(false);
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(4);
 
