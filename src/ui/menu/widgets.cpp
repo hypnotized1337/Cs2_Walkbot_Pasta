@@ -130,6 +130,12 @@ void toggle_control(bool& value)
 
 void toggle_row(const char* label, bool& value)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     begin_row(label, 20.0f);
     toggle_control(value);
     end_row();
@@ -137,6 +143,12 @@ void toggle_row(const char* label, bool& value)
 
 void toggle_color_row(const char* label, bool& value, render::draw::rgba& color)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     constexpr auto options_width = 20.0f;
     constexpr auto spacing = 6.0f;
     constexpr auto switch_width = 20.0f;
@@ -223,6 +235,12 @@ void draw_dropdown_chevron(ImDrawList* draw, ImVec2 center, ImU32 color, float o
 
 void select_row(const char* label, int& value, std::span<const char* const> options)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     if (options.empty())
         return;
 
@@ -367,6 +385,12 @@ void select_row(const char* label, int& value, std::span<const char* const> opti
 
 void multiselect_row(const char* label, int& mask, std::span<const std::pair<const char*, int>> options, int all_mask)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     if (options.empty())
         return;
 
@@ -566,6 +590,12 @@ void draw_action_icon(ImDrawList* draw, row_action_icon icon, ImVec2 center, ImU
 
 bool button_row(const char* label, const char* text, row_action_icon icon)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return false;
+    }
     constexpr auto control_width = 120.0f;
     constexpr auto control_height = 24.0f;
     begin_row(label, control_width);
@@ -624,6 +654,12 @@ int filter_filename_char(ImGuiInputTextCallbackData* data)
 
 void text_input_row(const char* label, char* buffer, std::size_t size)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     constexpr auto control_width = 170.0f;
     begin_row(label, control_width);
 #if defined(VESTA_ASTRAL_MENU)
@@ -660,6 +696,12 @@ void text_input_row(const char* label, char* buffer, std::size_t size)
 
 void keybind_row(const char* label, int& value, bool keyboard_only, bool game_control)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     constexpr auto control_width = 130.0f;
     begin_row(label, control_width);
     const auto listening = g_listening_key == &value;
@@ -738,6 +780,12 @@ void keybind_row(const char* label, int& value, bool keyboard_only, bool game_co
 
 void color_row(const char* label, render::draw::rgba& color)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     begin_row(label, 32.0f);
     const auto picker_id = ImGui::GetID("##picker");
     ImGui::InvisibleButton("##preview", {32.0f, 24.0f});

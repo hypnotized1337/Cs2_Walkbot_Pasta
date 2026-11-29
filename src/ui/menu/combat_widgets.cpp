@@ -12,6 +12,10 @@ void checks_row(config::combat_profile::legit_checks& checks)
     int mask = (checks.airborne ? 1 : 0) | (checks.smoke ? 2 : 0) | (checks.flashed ? 4 : 0);
     static constexpr std::pair<const char*, int> options[]{{"Jump", 1}, {"Smoke", 2}, {"Flash", 4}};
     multiselect_row("Checks", mask, options, 7);
+    // The mask is derived from the flags, so the write-back below only ever restates them — but during the indexing
+    // probe nothing may write a setting at all.
+    if (control_index::probing())
+        return;
     checks.airborne = (mask & 1) != 0;
     checks.smoke = (mask & 2) != 0;
     checks.flashed = (mask & 4) != 0;
@@ -21,6 +25,9 @@ void visibility_row(config::combat_profile::legit_checks& checks)
 {
     auto only_visible = checks.walls == config::combat_profile::wall_policy::block;
     toggle_row("Only Visible", only_visible);
+    // A third policy (ignore) cannot be expressed by this switch, so probing must not run the write-back.
+    if (control_index::probing())
+        return;
     checks.walls =
         only_visible ? config::combat_profile::wall_policy::block : config::combat_profile::wall_policy::penetration;
 }

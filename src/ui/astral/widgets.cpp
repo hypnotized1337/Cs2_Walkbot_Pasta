@@ -6,6 +6,8 @@
 
 #include "draw.hpp"
 
+#include <ui/menu/control_index.hpp>
+
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -451,6 +453,7 @@ ImVec2 AccessoryCenter(ImGuiID id, float width)
 
 bool slider_impl(const char* label, float* v, float min, float max, const char* fmt, formatter_t formatter, bool integer)
 {
+    ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     context_t& c = g_ctx;
@@ -520,6 +523,7 @@ bool slider_impl(const char* label, float* v, float min, float max, const char* 
 
 bool combo_impl(const char* label, int* current, unsigned* mask, const char* const items[], int count)
 {
+    ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems || count <= 0) return false;
     context_t& c = g_ctx;
@@ -775,6 +779,7 @@ bool begin_panel(const char* title, panel_height height)
     p.title = title;
     c.panels.push_back(p);
     c.path_panel = title != nullptr ? title : "";
+    ui::control_index::push_section(c.path_panel);
 
     ImDrawList* dl = parent->DrawList;
     const float r = px(c.m.panel_rounding);
@@ -826,6 +831,7 @@ void end_panel()
     IM_ASSERT(!c.panels.empty() && "end_panel() without begin_panel()");
     const panel_frame_t p = c.panels.back();
     c.panels.pop_back();
+    ui::control_index::pop_section();
 
     ImGuiWindow* child = ImGui::GetCurrentWindow();
     child->DC.CursorMaxPos.y += scaled_px(c.m.panel_extra_bottom);
@@ -876,6 +882,7 @@ ImRect panel_inner_rect()
 
 bool checkbox(const char* label, bool* v)
 {
+    ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     context_t& c = g_ctx;
@@ -962,6 +969,7 @@ void caption(const char* text)
 
 void color_row(const char* label, color_value_t* color, bool alpha)
 {
+    ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return;
     context_t& c = g_ctx;
@@ -1042,6 +1050,7 @@ bool input_text(const char* id, const char* hint, char* buf, size_t size)
 
 bool list_row(const char* label, const char* detail, bool selected)
 {
+    ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     context_t& c = g_ctx;

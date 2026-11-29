@@ -2,6 +2,7 @@
 #include <config/settings.hpp>
 #include <render/text/localization.hpp>
 #include <ui/menu/menu.hpp>
+#include <ui/menu/control_index.hpp>
 #include <ui/astral/widgets.hpp>
 #include <ui/astral/draw.hpp>
 
@@ -17,7 +18,8 @@ void menu_t::draw_astral_automation()
     widgets::init_style();
     const auto tr = [](const char* key) { return render::localization::tr(key); };
 
-    m_content_animation = std::min(1.0f, m_content_animation + std::min(ImGui::GetIO().DeltaTime, 1.0f / 15.0f) / 0.24f);
+    if (!ui::control_index::probing())
+        m_content_animation = std::min(1.0f, m_content_animation + std::min(ImGui::GetIO().DeltaTime, 1.0f / 15.0f) / 0.24f);
     const auto transition = widgets::ease(m_content_animation);
     const auto origin = ImGui::GetWindowPos() + ImVec2{14, 12 + (1.0f - transition) * 8.0f};
     const auto width = ImGui::GetWindowSize().x - 28.0f;

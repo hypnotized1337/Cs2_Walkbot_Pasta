@@ -2,7 +2,10 @@
 
 #include <windows.h>
 
+#include <imgui.h>
+
 #include <atomic>
+#include <string_view>
 
 namespace ui
 {
@@ -14,7 +17,11 @@ public:
     void draw();
     void map_pointer_to_layout(float& x, float& y, float display_width, float display_height) const noexcept;
     void map_pointer_to_screen(float& x, float& y, float display_width, float display_height) const noexcept;
-    void close() noexcept { m_open.store(false, std::memory_order_release); }
+    void close() noexcept
+    {
+        m_open.store(false, std::memory_order_release);
+        m_index_warmed = false;
+    }
     [[nodiscard]] bool is_open() const noexcept
     {
         // The first-run guide is a window of its own and takes input like the menu does.
@@ -41,6 +48,9 @@ private:
     void draw_misc();
     void draw_configs();
     void reset_content_animation();
+    void index_pages();
+    void draw_finder(float display_width, float display_height);
+    void jump_to(const ImGuiID id, const std::string_view page, const std::string_view subtab);
 
     std::atomic<bool> m_open{};
     bool m_menu_hotkey_was_down{};
@@ -54,6 +64,11 @@ private:
     int m_weapon_group{-1};
     int m_visual_group{};
     int m_misc_group{};
+    bool m_index_warmed{};
+    bool m_finder_open{};
+    bool m_finder_focus_pending{};
+    char m_finder_query[64]{};
+    int m_finder_selection{};
     float m_content_animation{1.0f};
     float m_visual_editor_animation{};
     bool m_preview_orbiting{};
