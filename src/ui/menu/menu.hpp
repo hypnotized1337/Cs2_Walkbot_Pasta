@@ -29,6 +29,11 @@ public:
         m_index_probe_page = 0;
         m_index_probe_subtab = 0;
         m_finder_open = false;
+        // The field is part of the footer, so it leaves with the menu rather than fading out behind it: cleared here,
+        // and its animation starts from collapsed the next time the menu opens.
+        m_finder_query[0] = '\0';
+        m_finder_field_anim = 0.0f;
+        m_finder_anim = 0.0f;
     }
     [[nodiscard]] bool is_open() const noexcept
     {
@@ -57,8 +62,10 @@ private:
     void draw_configs();
     void reset_content_animation();
     void index_pages();
+    void draw_finder_field();
     void draw_finder(float display_width, float display_height);
     void open_finder();
+    void close_finder();
     // Ctrl+Shift+F: writes every indexed row to finder_index.txt in the log folder, for reading the index from outside.
     void dump_index() const;
     void jump_to(const control_index::entry& item);
@@ -81,6 +88,18 @@ private:
     int m_index_probe_subtab{};
     // The finder's open animation, 0 just opened to 1 settled, in seconds of smoothed time.
     float m_finder_anim{};
+    // The footer field's own open amount, 0 collapsed to 1 settled; the list above it rides the same state.
+    float m_finder_field_anim{};
+    // Height the list had on its last open frame, kept for the fade-out so closing does not resize the panel.
+    float m_finder_height{};
+    // Where the field and its glyph were drawn this frame: the list hangs from the one, and a click can be told from
+    // the other without asking ImGui, since both live in the menu window and not in a window of their own.
+    ImVec2 m_finder_field_min{};
+    ImVec2 m_finder_field_max{};
+    ImVec2 m_finder_icon_min{};
+    ImVec2 m_finder_icon_max{};
+    // When the query last took a keystroke; the caret's blink starts bright there and fades from it.
+    double m_finder_typed_at{};
     bool m_finder_open{};
     // Frames spent waiting for a jumped-to row to draw; negative when no jump is pending. The footer notice shows for
     // a moment when the row never came.
