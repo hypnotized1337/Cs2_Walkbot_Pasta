@@ -76,11 +76,18 @@ private:
     bool pushed_ = false;
 };
 
-void show_tooltip(const char* text)
+// The fade that used to be inlined here: it reads the HoverDelayNormal timer, which only runs for item-hover
+// tooltips. Callers that time the hover themselves pass their own value.
+[[nodiscard]] float delayed_fade()
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    return ImSaturate((GImGui->HoverItemDelayTimer - style.HoverDelayNormal) / 0.12f + 0.15f);
+}
+
+void show_tooltip(const char* text, const float fade)
 {
     context_t& c = g_ctx;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float fade = ImSaturate((GImGui->HoverItemDelayTimer - style.HoverDelayNormal) / 0.12f + 0.15f);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, style.Alpha * (c.animations ? fade : 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(c.m.tooltip_pad_x), px(c.m.tooltip_pad_y)));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(c.m.popup_rounding));
@@ -108,7 +115,7 @@ void auto_tooltip(const char* label)
     char path[192];
     ImFormatString(path, IM_ARRAYSIZE(path), "%s > %s%s%s > %.*s", c.path_tab, c.path_page, c.path_page[0] ? " > " : "",
                    c.path_panel, static_cast<int>(end - label), label);
-    show_tooltip(path);
+    show_tooltip(path, delayed_fade());
 }
 
 // Popup chrome shared by settings / bind popups: shadow + rounded body drawn into the popup's own draw list.
@@ -1084,7 +1091,15 @@ void separator()
 
 void tooltip(const char* text)
 {
-    if (text != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary)) show_tooltip(text);
+    if (text != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary))
+        show_tooltip(text, delayed_fade());
+}
+
+// The same surface without the item-hover delay: rows whose text is the only feedback available while they are
+// disabled cannot wait behind HoverDelayNormal, and that timer is what the fade reads, so it is skipped entirely.
+void tooltip_now(const char* text)
+{
+    if (text != nullptr) show_tooltip(text, 1.0f);
 }
 
 bool color_dot(const char* id_str, color_value_t* color, bool alpha)
