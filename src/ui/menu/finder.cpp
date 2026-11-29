@@ -144,18 +144,31 @@ void menu_t::open_finder()
 
 void menu_t::jump_to(const ImGuiID id, const std::string_view page, const std::string_view subtab)
 {
+    // A stale or hand-made id lands on the footer notice instead of switching the menu to nothing.
+    auto target_page = -1;
     for (int i = 0; i < k_page_count; ++i)
     {
-        if (page != k_page_names[i])
-            continue;
-        if (m_page != i)
-            reset_content_animation();
-        m_page = i;
-        break;
+        if (page == k_page_names[i])
+        {
+            target_page = i;
+            break;
+        }
     }
-    // Only Aimbot and Triggerbot carry a subtab; "Global" is the page without one and every other page clears it.
+    if (id == 0 || target_page < 0)
+    {
+        m_notice_until = ImGui::GetTime() + 2.5;
+        return;
+    }
+    if (m_page != target_page)
+    {
+        reset_content_animation();
+        m_page = target_page;
+    }
+    // Only Aimbot and Triggerbot carry the weapon subtab; "Global" is the page without one. The bound is i + 1 < count:
+    // reading k_weapon_groups[i + 1] on the last iteration runs one past the array and compares through whatever
+    // pointer follows it.
     m_weapon_group = -1;
-    for (int i = 0; i < k_weapon_group_count; ++i)
+    for (int i = 0; i + 1 < k_weapon_group_count; ++i)
     {
         if (subtab == k_weapon_groups[i + 1])
         {
@@ -245,7 +258,10 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     }
 
     const auto list_height = ImGui::GetContentRegionAvail().y - k_field_height - ImGui::GetStyle().ItemSpacing.y;
-    auto jumped = false;
+    // The jump is copied by value and applied after the popup closes: switching pages while the list that produced the
+    // click is still being read would rebuild the index and the layout under it.
+    auto pending = control_index::entry{};
+    auto jump_pending = false;
     ImGui::BeginChild("##finder_results", {0.0f, list_height}, ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoBackground);
     if (found.empty())
@@ -254,7 +270,7 @@ void menu_t::draw_finder(const float display_width, const float display_height)
         ImGui::TextUnformatted(render::localization::tr("No matches"));
         ImGui::PopStyleColor();
     }
-    for (int index = 0; index < count && !jumped; ++index)
+    for (int index = 0; index < count && !jump_pending; ++index)
     {
         const auto* item = found[static_cast<std::size_t>(index)].item;
         const auto row_size = ImVec2{ImGui::GetContentRegionAvail().x, k_result_height};
@@ -293,8 +309,8 @@ void menu_t::draw_finder(const float display_width, const float display_height)
             ImGui::SetScrollHereY(0.5f);
         if (clicked)
         {
-            jump_to(item->id, item->page, item->subtab);
-            jumped = true;
+            pending = *item;
+            jump_pending = true;
         }
     }
     ImGui::EndChild();
@@ -309,12 +325,12 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     ImGui::InputTextWithHint("##finder_query", render::localization::tr("Search controls"), m_finder_query,
                              sizeof(m_finder_query));
 
-    if (!jumped && count > 0 && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)))
+    if (!jump_pending && count > 0 && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)))
     {
-        const auto* target = found[static_cast<std::size_t>(m_finder_selection)].item;
-        jump_to(target->id, target->page, target->subtab);
+        pending = *found[static_cast<std::size_t>(m_finder_selection)].item;
+        jump_pending = true;
     }
-    else if (!jumped && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    else if (!jump_pending && ImGui::IsKeyPressed(ImGuiKey_Escape))
     {
         m_finder_open = false;
         control_index::set_recording(false);
@@ -324,7 +340,7 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     ImGui::End();
     // A click elsewhere in the menu puts the finder away. The footer strip keeps its own hit area so the glyph that
     // opens the finder does not open and close it in the same frame.
-    if (m_finder_open && !jumped && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !over_finder &&
+    if (m_finder_open && !jump_pending && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !over_finder &&
         ImGui::GetIO().MousePos.y < g_menu_max.y - 26.0f)
     {
         m_finder_open = false;
@@ -332,5 +348,8 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     }
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(4);
+
+    if (jump_pending)
+        jump_to(pending.id, pending.page, pending.subtab);
 }
 } // namespace ui
