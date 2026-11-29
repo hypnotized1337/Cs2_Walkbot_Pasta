@@ -274,7 +274,7 @@ void menu_t::draw_finder(const float display_width, const float display_height)
             draw->AddRectFilled(row_min, row_max, packed(pal.frame), 4.0f);
 
         draw->PushClipRect(row_min + ImVec2{8.0f, 0.0f}, row_max - ImVec2{8.0f, 0.0f}, true);
-        const auto* font = ImGui::GetFont();
+        auto* font = ImGui::GetFont();
         const auto size = ImGui::GetFontSize();
         const auto baseline = row_min.y + (k_result_height - size) * 0.5f;
         draw->AddText(font, size, {row_min.x + 8.0f, baseline},
