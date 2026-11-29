@@ -499,7 +499,7 @@ void push_row_tip(const char* label, const float row_top)
     auto& tips = row_tips();
     if (tips.lookup == nullptr && tips.forced == nullptr)
         return;
-    const auto* window = ImGui::GetCurrentWindow();
+    auto* window = ImGui::GetCurrentWindow();
     const auto min = ImVec2{window->Pos.x + ImGui::GetWindowContentRegionMin().x, row_top};
     const auto max = ImVec2{window->Pos.x + ImGui::GetWindowContentRegionMax().x, row_top + k_row_height};
     row_tip_row_t tip{};
