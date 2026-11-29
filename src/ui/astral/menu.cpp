@@ -241,15 +241,28 @@ void menu_t::draw_astral(float display_width, float display_height)
     ImGui::PopFont();
 
     if (!m_index_warmed)
-    {
-        m_index_warmed = true;
         index_pages();
-    }
     const auto& io = ImGui::GetIO();
     // The finder opens on Ctrl+F unless a text field already has the keyboard: typing in one must never be taken for
-    // the shortcut. ImGui's WantTextInput is the menu's own text-entry flag.
-    if (!m_finder_open && io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
-        open_finder();
+    // the shortcut. ImGui's WantTextInput is the menu's own text-entry flag. Pressed again while it is up, the field
+    // takes the keyboard with its text selected, so typing replaces the query instead of appending to it.
+    // Ctrl+Shift+F writes the index table beside the logs, the one way to read what the finder knows without the overlay.
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+    {
+        if (io.KeyShift)
+        {
+            dump_index();
+            m_notice_text = "Index written to the log folder";
+            m_notice_until = ImGui::GetTime() + 2.5;
+        }
+        else if (m_finder_open)
+        {
+            m_finder_focus_pending = true;
+            m_finder_select_all = true;
+        }
+        else if (!io.WantTextInput)
+            open_finder();
+    }
 
     ImGui::SetCursorPos({0, k_header_height});
     ImGui::BeginChild("##astral_content", {k_menu_width, k_menu_surface_height - k_header_height - k_footer_height},
@@ -288,6 +301,7 @@ void menu_t::draw_astral(float display_width, float display_height)
             control_index::clear_focus();
             m_reveal_frames = -1;
             m_notice_until = ImGui::GetTime() + 2.5;
+            m_notice_text = nullptr;
         }
     }
 
@@ -332,7 +346,7 @@ void menu_t::draw_astral(float display_width, float display_height)
         push_menu_font(render::fonts().menu_source_18);
         ImGui::PushStyleColor(ImGuiCol_Text, packed(k_text_muted));
         ImGui::SetCursorScreenPos({min.x + 14.0f, max.y - k_footer_height - 18.0f});
-        ImGui::TextUnformatted(render::localization::tr("Not visible right now"));
+        ImGui::TextUnformatted(render::localization::tr(m_notice_text ? m_notice_text : "Not visible right now"));
         ImGui::PopStyleColor();
         ImGui::PopFont();
     }

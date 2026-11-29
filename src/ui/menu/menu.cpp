@@ -19,6 +19,9 @@
 
 #include <ui/menu/internal.hpp>
 #include <ui/overlay/overlay.hpp>
+#include <diagnostics/log_directory.hpp>
+
+#include <fstream>
 
 namespace ui
 {
@@ -80,6 +83,8 @@ void menu_t::poll_hotkey()
         {
             m_open.store(false, std::memory_order_release);
             m_index_warmed = false;
+            m_index_probe_page = 0;
+            m_index_probe_subtab = 0;
             m_finder_open = false;
             // A finder left open when the menu closes must not keep the index recording every frame.
             control_index::set_recording(false);
@@ -316,43 +321,58 @@ void menu_t::index_pages()
         default: break;
         }
     };
+    // One tab per frame. The whole pass used to run on the frame the menu opened, and its cost showed as a hitch;
+    // a timer budget would instead leave the finder answering from a half-built index. A unit is one page with one
+    // tab selected, which is a fraction of drawing that page for real, and the tabs are done a dozen frames in.
+    while (m_index_probe_page < k_page_count && m_index_probe_subtab >= subtab_count(m_index_probe_page))
+    {
+        ++m_index_probe_page;
+        m_index_probe_subtab = 0;
+    }
+    if (m_index_probe_page >= k_page_count)
+    {
+        m_index_warmed = true;
+        ImGui::SetCursorScreenPos(saved_cursor);
+        m_weapon_group = saved_weapon;
+        m_visual_group = saved_visual;
+        m_misc_group = saved_misc;
+        return;
+    }
+    const auto page = m_index_probe_page;
+    const auto subtab = m_index_probe_subtab;
     [[maybe_unused]] const control_index::probe_scope probe{};
     ImGui::SetCursorScreenPos({-100000.0f, -100000.0f});
     ImGui::BeginChild("##control_index_probe", {772.0f, 900.0f}, ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollbar |
                           ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
-    for (int page = 0; page < k_page_count; ++page)
-    {
-        const auto subtabs = subtab_count(page);
-        for (int subtab = 0; subtab < subtabs; ++subtab)
-        {
-            set_subtab(page, subtab);
-            ImGui::PushID(4096 + page * 32 + subtab);
-            control_index::begin_page(k_page_names[page], page_subtab(page, m_weapon_group, m_visual_group, m_misc_group));
+    set_subtab(page, subtab);
+    ImGui::PushID(4096 + page * 32 + subtab);
+    control_index::begin_page(k_page_names[page], page_subtab(page, m_weapon_group, m_visual_group, m_misc_group));
 #if defined(VESTA_ASTRAL_MENU)
-            if (page == 4)
-                draw_astral_automation();
-            else
+    if (page == 4)
+        draw_astral_automation();
+    else
 #endif
-            {
-                push_menu_font(render::fonts().menu_source_18);
-                switch (page)
-                {
-                case 0: draw_aimbot(); break;
-                case 1: draw_triggerbot(); break;
-                case 2: draw_visuals(); break;
-                case 3: draw_walk_bot(); break;
-                case 4: draw_automation(); break;
-                case 5: draw_misc(); break;
-                default: draw_configs(); break;
-                }
-                ImGui::PopFont();
-            }
-            control_index::end_page();
-            ImGui::PopID();
+    {
+        push_menu_font(render::fonts().menu_source_18);
+        switch (page)
+        {
+        case 0: draw_aimbot(); break;
+        case 1: draw_triggerbot(); break;
+        case 2: draw_visuals(); break;
+        case 3: draw_walk_bot(); break;
+        case 4: draw_automation(); break;
+        case 5: draw_misc(); break;
+        default: draw_configs(); break;
         }
+        ImGui::PopFont();
     }
+    control_index::end_page();
+    ImGui::PopID();
     ImGui::EndChild();
+    ++m_index_probe_subtab;
+    if (m_index_probe_page >= k_page_count - 1 && m_index_probe_subtab >= subtab_count(m_index_probe_page))
+        m_index_warmed = true;
     ImGui::SetCursorScreenPos(saved_cursor);
     // The pass must not leave a different tab selected than the one the player is looking at.
     m_weapon_group = saved_weapon;
@@ -360,13 +380,28 @@ void menu_t::index_pages()
     m_misc_group = saved_misc;
 }
 
+void menu_t::dump_index() const
+{
+    // Same folder the journal and the exported diagnostics report use, so there is one place to look.
+    const auto folder = diagnostics::default_logs_directory();
+    if (folder.empty())
+        return;
+    auto out = std::ofstream{folder / "finder_index.txt", std::ios::trunc};
+    if (!out)
+        return;
+    out << "page\tsubtab\tsection\tlabel\tkind\tlocked\tid\towner\talias\n";
+    for (const auto& item : control_index::entries())
+    {
+        out << item.page << '\t' << item.subtab << '\t' << item.section << '\t' << item.label << '\t'
+            << static_cast<int>(item.kind) << '\t' << (item.locked ? 1 : 0) << '\t' << item.id << '\t' << item.owner
+            << '\t' << control_index::alias(item.label) << '\n';
+    }
+}
+
 void menu_t::draw_content()
 {
     if (!m_index_warmed)
-    {
-        m_index_warmed = true;
         index_pages();
-    }
     ImGui::SetCursorPos({0.0f, 32.0f});
     ImGui::BeginChild("##content", {k_menu_width, k_menu_height - 32.0f}, false, ImGuiWindowFlags_NoScrollbar);
     m_content_animation = std::min(1.0f, m_content_animation + ImGui::GetIO().DeltaTime / 0.14f);

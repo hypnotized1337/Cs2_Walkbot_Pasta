@@ -342,16 +342,20 @@ float ring_alpha(const ImGuiID id)
     if (s.ring_id == 0 || s.ring_id != id)
         return 0.0f;
     const auto elapsed = static_cast<float>(ImGui::GetTime() - s.ring_start);
-    if (elapsed > 2.2f)
+    // One smooth pulse rather than three: eased in over 150 ms, held while the eye lands, faded out by 1.3 s. The
+    // old cosine beat read as a flicker on a 144 Hz overlay and left the row twitching under the cursor.
+    constexpr float k_in = 0.15f;
+    constexpr float k_hold = 0.85f;
+    constexpr float k_life = 1.3f;
+    if (elapsed > k_life)
     {
         s.ring_id = 0;
         return 0.0f;
     }
-    if (elapsed > 1.4f)
-        return std::max(0.0f, 1.0f - (elapsed - 1.4f) / 0.8f);
-    // Three quick pulses, then a fade: enough to find the row at a glance without leaving anything behind.
-    const auto pulse = 0.55f + 0.45f * std::cos(elapsed * 12.0f);
-    return std::clamp(pulse, 0.0f, 1.0f);
+    const auto smooth = [](const float t) { return t * t * (3.0f - 2.0f * t); };
+    const auto rise = smooth(std::clamp(elapsed / k_in, 0.0f, 1.0f));
+    const auto fall = smooth(std::clamp((k_life - elapsed) / (k_life - k_hold), 0.0f, 1.0f));
+    return std::min(rise, fall);
 }
 
 std::string_view focus_section()

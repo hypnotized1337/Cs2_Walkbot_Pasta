@@ -26,6 +26,8 @@ public:
     {
         m_open.store(false, std::memory_order_release);
         m_index_warmed = false;
+        m_index_probe_page = 0;
+        m_index_probe_subtab = 0;
         m_finder_open = false;
     }
     [[nodiscard]] bool is_open() const noexcept
@@ -57,6 +59,8 @@ private:
     void index_pages();
     void draw_finder(float display_width, float display_height);
     void open_finder();
+    // Ctrl+Shift+F: writes every indexed row to finder_index.txt in the log folder, for reading the index from outside.
+    void dump_index() const;
     void jump_to(const control_index::entry& item);
 
     std::atomic<bool> m_open{};
@@ -72,12 +76,22 @@ private:
     int m_visual_group{};
     int m_misc_group{};
     bool m_index_warmed{};
+    // The tab the background index pass is on; it walks one tab per frame while the menu is open.
+    int m_index_probe_page{};
+    int m_index_probe_subtab{};
+    // The finder's open animation, 0 just opened to 1 settled, in seconds of smoothed time.
+    float m_finder_anim{};
     bool m_finder_open{};
     // Frames spent waiting for a jumped-to row to draw; negative when no jump is pending. The footer notice shows for
     // a moment when the row never came.
     int m_reveal_frames{-1};
     double m_notice_until{};
+    // Wording of the footer notice while m_notice_until is in the future; null keeps the default sentence.
+    const char* m_notice_text{};
     bool m_finder_focus_pending{};
+    // Ctrl+F pressed again while the finder is up: the field takes the keyboard and its text is selected, so the next
+    // keystroke replaces the query instead of appending to it.
+    bool m_finder_select_all{};
     char m_finder_query[64]{};
     int m_finder_selection{};
     float m_content_animation{1.0f};
