@@ -133,23 +133,24 @@ void menu_t::open_finder()
     control_index::set_recording(true);
 }
 
-void menu_t::jump_to(const ImGuiID id, const std::string_view page, const std::string_view subtab)
+void menu_t::jump_to(const control_index::entry& item)
 {
-    // A stale or hand-made id lands on the footer notice instead of switching the menu to nothing.
+    // A stale or hand-made entry lands on the footer notice instead of switching the menu to nothing.
     auto target_page = -1;
     for (int i = 0; i < k_page_count; ++i)
     {
-        if (page == k_page_names[i])
+        if (item.page == k_page_names[i])
         {
             target_page = i;
             break;
         }
     }
-    if (id == 0 || target_page < 0)
+    if ((item.id == 0 && item.owner_id == 0) || target_page < 0)
     {
         m_notice_until = ImGui::GetTime() + 2.5;
         return;
     }
+    const auto& subtab = item.subtab;
     if (m_page != target_page)
     {
         reset_content_animation();
@@ -195,9 +196,22 @@ void menu_t::jump_to(const ImGuiID id, const std::string_view page, const std::s
     m_finder_open = false;
     control_index::set_recording(false);
     // The row draws from the next frame with this id pending: it scrolls itself into view and wears the ring for a
-    // moment. If no row takes it, the shell reports that instead of leaving the id waiting forever.
-    control_index::focus(id);
-    m_reveal_frames = 0;
+    // moment. If no row takes it, the shell reports that instead of leaving the id waiting forever. Content inside a
+    // popup highlights the row that owns it and asks that row to open its popup, since the popup cannot open itself.
+    switch (item.kind)
+    {
+    case control_index::level::control:
+        control_index::focus(item.owner_id != 0 ? item.owner_id : item.id);
+        if (item.owner_id != 0)
+            control_index::request_popup(item.owner_id);
+        m_reveal_frames = 0;
+        break;
+    case control_index::level::section: control_index::focus(item.id); m_reveal_frames = 0; break;
+    default:
+        // A tab or runtime content has nothing on the page to mark: the switch itself is the answer.
+        m_reveal_frames = -1;
+        break;
+    }
 }
 
 void menu_t::draw_finder(const float display_width, const float display_height)
@@ -366,6 +380,6 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     ImGui::PopStyleVar(4);
 
     if (jump_pending)
-        jump_to(pending.id, pending.page, pending.subtab);
+        jump_to(pending);
 }
 } // namespace ui

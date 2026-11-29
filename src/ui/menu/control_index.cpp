@@ -1,12 +1,30 @@
 #include <stdafx.hpp>
 #include <ui/menu/control_index.hpp>
 #include <imgui_internal.h>
+#include <string>
 #include <unordered_map>
 
 namespace ui::control_index
 {
 namespace
 {
+struct alias_row
+{
+    const char* label;
+    const char* extra;
+};
+
+// One table: labels that read well carry nothing, the rest are here. Matching also ignores spaces and hyphens, so
+// "bhop", "bunnyhop" and "bunny hop" all land here.
+constexpr alias_row k_aliases[]{
+    {"Enable Walk Bot", "walkbot walking bot path follow"},
+    {"Routes", "path source random recorded"},
+    {"Behaviour", "hunt enemies break obstacles turn camera"},
+    {"Enable Bunny Hop", "bhop bunnyhop hop auto jump"},
+    {"Jump", "space bunny bhop hop"},
+    {"Configs", "profiles settings save load"},
+};
+
 struct state_t
 {
     std::string page;
@@ -14,93 +32,83 @@ struct state_t
     std::vector<std::string> sections;
     std::vector<entry> rows;
     std::unordered_map<ImGuiID, std::size_t> by_id;
-    bool recording = false;
-    int probe_depth = 0;
+
+    std::string popup_owner;
+    ImGuiID popup_owner_id = 0;
+    ImGuiID last_row_id = 0;
+    ImGuiID pending_popup = 0;
+
     ImGuiID focus_id = 0;
     ImGuiID ring_id = 0;
     double ring_start = 0.0;
     std::string reveal_section;
+
+    bool recording = false;
+    int probe_depth = 0;
 };
 
-[[nodiscard]] state_t& state()
+state_t& state()
 {
-    static state_t instance;
-    return instance;
+    static state_t s{};
+    return s;
 }
 
-[[nodiscard]] ImGuiID chain(const ImGuiID seed, const std::string_view text)
+std::string context_key(const state_t& s, const char* tag, std::string_view label)
 {
-    return ImHashStr(text.data(), text.size(), seed);
+    auto key = std::string{"index|"};
+    key += s.page;
+    key += '|';
+    key += s.subtab;
+    key += '|';
+    for (const auto& section : s.sections)
+    {
+        key += section;
+        key += '|';
+    }
+    key += tag;
+    key += '|';
+    key += s.popup_owner;
+    key += '|';
+    key += label;
+    return key;
+}
+
+ImGuiID make_id(const state_t& s, const char* tag, std::string_view label)
+{
+    const auto key = context_key(s, tag, label);
+    return ImHashStr(key.c_str(), key.size(), 0);
+}
+
+entry& append(state_t& s, const ImGuiID id, std::string_view label, const level kind)
+{
+    const auto existing = s.by_id.find(id);
+    if (existing != s.by_id.end())
+    {
+        auto& found = s.rows[existing->second];
+        if (!s.probe_depth)
+            found.from = source::live;
+        return found;
+    }
+    auto item = entry{};
+    item.id = id;
+    item.page = s.page;
+    item.subtab = s.subtab;
+    item.section = s.sections.empty() ? std::string{} : s.sections.back();
+    item.label = std::string{label};
+    item.owner = s.popup_owner;
+    item.owner_id = s.popup_owner_id;
+    item.kind = kind;
+    item.from = s.probe_depth ? source::probe : source::live;
+    item.locked = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    s.rows.push_back(std::move(item));
+    s.by_id.emplace(id, s.rows.size() - 1);
+    return s.rows.back();
 }
 
 [[nodiscard]] bool wanted()
 {
     const auto& s = state();
-    return s.recording || s.probe_depth > 0;
-}
-
-// Synonyms live here, keyed by the label every part of the menu already shows. The Walk Bot tooltip table's wording is
-// the starting point: a term that reads naturally in its sentence is what a player is likely to type.
-constexpr struct
-{
-    const char* label;
-    const char* extra;
-} k_aliases[]{
-    {"Enable Walk Bot", "walkbot walking bot path follow"},
-    {"Routes", "path source random recorded"},
-    {"Behaviour", "hunt enemies break obstacles turn camera"},
-    {"Hunt Enemies", "chase target fight"},
-    {"Turn Camera", "look view aim direction"},
-    {"Break Obstacles", "vents boards glass"},
-    {"Own Aim", "aim aimbot hand lock"},
-    {"Hand Speed", "speed sensitivity turn rate"},
-    {"Smoothing", "smooth ease"},
-    {"Jitter", "shake micro movement"},
-    {"Reaction Time (ms)", "delay reaction latency"},
-    {"Body If Lethal", "chest kill lethal"},
-    {"Hitboxes", "hitbox head body limbs parts"},
-    {"Multi-Point", "multipoint points"},
-    {"Autofire (Triggerbot Settings)", "trigger autofire fire shoot"},
-    {"Spray Mode (Beta)", "spray recoil hold trigger"},
-    {"Rear Defense", "behind back flick"},
-    {"Rear FOV", "cone angle"},
-    {"React To Hits", "damage react turn"},
-    {"Show Route", "draw path overlay"},
-    {"Route Thickness", "width line"},
-    {"Show Nav Mesh", "navmesh mesh draw"},
-    {"Mesh Distance", "range mesh"},
-    {"Recorded Routes", "records files list"},
-    {"Record Route Key", "record bind hotkey"},
-    {"Auto Crouch", "duck crouch"},
-    {"Auto Scope", "scope sniper zoom"},
-    {"Auto Bonus Weapon", "pickup bonus weapon grab"},
-    {"Pickup Key", "pickup bind key"},
-    {"Auto Knife", "knife melee stab"},
-    {"Auto Health Shot", "medkit health inject heal"},
-    {"Auto Weapon Switch", "swap switch weapon slot"},
-    {"Auto Reload", "reload magazine ammo"},
-    {"Auto Buy", "buy menu purchase preset"},
-    {"Preset", "buy preset mode"},
-    {"Enabled", "on off active"},
-    {"Show Debug", "debug overlay"},
-    {"Debug Log", "log file"},
-    {"Configs", "profiles settings save load"},
-    {"Enable Bunny Hop", "bhop bunnyhop hop auto jump"},
-    {"Jump", "space bunny bhop hop"},
-    {"Auto Fire", "autofire shoot shooter trigger"},
-    {"Recoil Control", "rcs recoil spray control"},
-    {"Aim Assist", "aim aimbot lock assist"},
-    {"Visuals", "esp glow chams skeleton"},
-    {"Watermark", "brand overlay text"},
-    {"Menu Scale", "dpi scale size ui size"},
-    {"Accent", "colour color theme tint"},
-    {"Lua Scripts", "lua script api mod"},
-    {"FOV", "field of view range cone"},
-};
-
-[[nodiscard]] float ring_window()
-{
-    return 2.2f;
+    return s.recording || s.probe_depth > 0 || s.focus_id != 0;
 }
 } // namespace
 
@@ -110,14 +118,24 @@ void begin_page(const std::string_view page, const std::string_view subtab)
     s.page.assign(page);
     s.subtab.assign(subtab);
     s.sections.clear();
+    s.popup_owner.clear();
+    s.popup_owner_id = 0;
     // A reveal lasts exactly the frame its row is drawn in; the page opens with it cleared so the next frame cannot
     // scroll again under the player's own scrolling.
     s.reveal_section.clear();
+    if (!wanted())
+        return;
+    append(s, make_id(s, "page", page), page, level::page);
+    if (!subtab.empty())
+        append(s, make_id(s, "subtab", subtab), subtab, level::subtab);
 }
 
 void set_subtab(const std::string_view subtab)
 {
-    state().subtab.assign(subtab);
+    auto& s = state();
+    s.subtab.assign(subtab);
+    if (wanted() && !subtab.empty())
+        append(s, make_id(s, "subtab", subtab), subtab, level::subtab);
 }
 
 void end_page()
@@ -126,12 +144,18 @@ void end_page()
     s.page.clear();
     s.subtab.clear();
     s.sections.clear();
+    s.popup_owner.clear();
+    s.popup_owner_id = 0;
 }
 
 void push_section(const std::string_view section)
 {
-    if (!state().page.empty())
-        state().sections.emplace_back(section);
+    auto& s = state();
+    if (s.page.empty())
+        return;
+    s.sections.emplace_back(section);
+    if (wanted())
+        append(s, make_id(s, "section", section), section, level::section);
 }
 
 void pop_section()
@@ -155,42 +179,84 @@ section_scope::~section_scope()
         state().sections.pop_back();
 }
 
+popup_scope::popup_scope(const char* owner)
+{
+    auto& s = state();
+    if (owner == nullptr || owner[0] == '\0')
+        return;
+    const auto owner_id = s.last_row_id;
+    s.popup_owner.assign(owner);
+    s.popup_owner_id = owner_id;
+    pushed_ = true;
+}
+
+popup_scope::~popup_scope()
+{
+    if (!pushed_)
+        return;
+    auto& s = state();
+    s.popup_owner.clear();
+    s.popup_owner_id = 0;
+}
+
 ImGuiID record_row(const char* label, std::span<const std::string_view> popups)
 {
     auto& s = state();
-    // Rows that own a popup panel are ordinary visible rows and stay indexed. What is left out is content drawn inside
-    // the popup itself: the finder has no way to open a panel, so those rows would only ever fail to reveal.
-    auto in_popup = false;
-    for (auto* window = GImGui->CurrentWindow; window != nullptr; window = window->ParentWindow)
+    // Rows that own a popup panel are ordinary visible rows and stay indexed. Content inside the popup itself is drawn
+    // inside a popup window: it is indexed too, but only through popup_scope, which is what tells the finder whose
+    // popup to open on the jump.
+    if (s.popup_owner.empty())
     {
-        if ((window->Flags & ImGuiWindowFlags_Popup) != 0)
+        for (auto* window = GImGui->CurrentWindow; window != nullptr; window = window->ParentWindow)
         {
-            in_popup = true;
-            break;
+            if ((window->Flags & ImGuiWindowFlags_Popup) != 0)
+                return 0;
         }
     }
     (void)popups;
-    if (label == nullptr || label[0] == '\0' || s.page.empty() || in_popup)
+    if (label == nullptr || label[0] == '\0' || s.page.empty())
         return 0;
-    // A row's id is only worth hashing while something reads the index or a jump is waiting for this row.
-    if (!wanted() && s.focus_id == 0)
-        return 0;
-    auto id = chain(ImHashStr(s.page.data(), s.page.size(), 0), s.subtab);
-    for (const auto& section : s.sections)
-        id = chain(id, section);
-    id = chain(id, label);
     if (!wanted())
-        return id;
-    const auto [item, inserted] = s.by_id.try_emplace(id, s.rows.size());
-    if (!inserted)
-        return id;
-    // BeginDisabled() dims through style.Alpha and these controls paint their own colors, so the item flag is what
-    // tells a locked row apart from a normal one.
-    const auto locked = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
-    s.rows.push_back(
-        entry{id, s.page, s.subtab, s.sections.empty() ? std::string{} : s.sections.back(), label, locked});
-    item->second = s.rows.size() - 1;
+        return 0;
+    const auto id = make_id(s, "row", label);
+    append(s, id, label, level::control);
+    s.last_row_id = id;
     return id;
+}
+
+ImGuiID register_entry(const char* label)
+{
+    auto& s = state();
+    if (label == nullptr || label[0] == '\0' || s.page.empty() || !wanted())
+        return 0;
+    const auto id = make_id(s, "reg", label);
+    append(s, id, label, level::control);
+    s.last_row_id = id;
+    return id;
+}
+
+ImGuiID register_dynamic(const char* label)
+{
+    auto& s = state();
+    if (label == nullptr || label[0] == '\0' || s.page.empty() || !wanted())
+        return 0;
+    const auto id = make_id(s, "dyn", label);
+    append(s, id, label, level::dynamic);
+    return id;
+}
+
+void request_popup(const ImGuiID owner_id)
+{
+    state().pending_popup = owner_id;
+}
+
+bool popup_requested()
+{
+    auto& s = state();
+    if (s.pending_popup == 0 || s.pending_popup != s.last_row_id)
+        return false;
+    s.pending_popup = 0;
+    return true;
 }
 
 std::span<const entry> entries()
@@ -205,7 +271,7 @@ void set_recording(const bool recording)
 
 bool sampling()
 {
-    return wanted();
+    return state().recording;
 }
 
 probe_scope::probe_scope()
@@ -215,9 +281,8 @@ probe_scope::probe_scope()
 
 probe_scope::~probe_scope()
 {
-    auto& s = state();
-    if (s.probe_depth > 0)
-        --s.probe_depth;
+    if (state().probe_depth > 0)
+        --state().probe_depth;
 }
 
 bool probing()
@@ -251,35 +316,47 @@ bool pending_focus()
 void clear_focus()
 {
     state().focus_id = 0;
+    state().pending_popup = 0;
 }
 
 float ring_alpha(const ImGuiID id)
 {
     auto& s = state();
-    if (s.ring_id != id)
+    if (s.ring_id == 0 || s.ring_id != id)
         return 0.0f;
     const auto elapsed = static_cast<float>(ImGui::GetTime() - s.ring_start);
-    if (elapsed > ring_window())
+    if (elapsed > 2.2f)
     {
         s.ring_id = 0;
         return 0.0f;
     }
+    if (elapsed > 1.4f)
+        return std::max(0.0f, 1.0f - (elapsed - 1.4f) / 0.8f);
     // Three quick pulses, then a fade: enough to find the row at a glance without leaving anything behind.
     const auto pulse = 0.55f + 0.45f * std::cos(elapsed * 12.0f);
-    const auto fade = elapsed < ring_window() - 0.6f ? 1.0f : (ring_window() - elapsed) / 0.6f;
-    return pulse * fade;
-}
-
-std::string_view alias(const std::string_view label)
-{
-    for (const auto& item : k_aliases)
-        if (label == item.label)
-            return item.extra;
-    return {};
+    return std::clamp(pulse, 0.0f, 1.0f);
 }
 
 std::string_view focus_section()
 {
     return state().reveal_section;
+}
+
+ImGuiID section_id(const char* section)
+{
+    auto& s = state();
+    if (section == nullptr || section[0] == '\0' || s.page.empty())
+        return 0;
+    return make_id(s, "section", section);
+}
+
+std::string_view alias(const std::string_view label)
+{
+    for (const auto& item : k_aliases)
+    {
+        if (label == item.label)
+            return item.extra;
+    }
+    return {};
 }
 } // namespace ui::control_index

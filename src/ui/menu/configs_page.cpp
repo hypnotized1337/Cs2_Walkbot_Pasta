@@ -5,6 +5,7 @@
 #include <render/fonts.hpp>
 #include <render/presentation.hpp>
 #include <render/text/localization.hpp>
+#include <ui/menu/control_index.hpp>
 #include <ui/menu/library_widgets.hpp>
 #include <ui/menu/menu.hpp>
 #include <ui/overlay/overlay.hpp>
@@ -96,6 +97,9 @@ constexpr std::array<const char*, 3> k_header_labels{"Import", "Open folder", "C
 void header_actions()
 {
     const auto has_folder = config::library().folder().has_value();
+    control_index::register_dynamic(k_header_labels[0]);
+    control_index::register_dynamic(k_header_labels[1]);
+    control_index::register_dynamic(k_header_labels[2]);
     ImGui::BeginDisabled(!has_folder);
     if (small_button("##import", glyph::import, k_header_labels[0], tone::accent))
         bound_overlay().request_file(ui::overlay_t::file_request::import_config);
@@ -148,6 +152,7 @@ void empty_state(const char* message, const bool offer_folder)
     if (!offer_folder)
         return;
     ImGui::SetCursorPos({(avail.x - 160.0f) * 0.5f, top + size.y + 12.0f});
+    control_index::register_dynamic("Choose folder");
     if (pill_button("##choose_folder", "Choose folder", 160.0f, tone::accent))
         bound_overlay().request_file(ui::overlay_t::file_request::choose_config_folder);
 }
@@ -169,6 +174,12 @@ bool config_tile(const config::library_entry& entry, const float width)
     const auto broken = entry.problem != config::file::problem::none;
     const auto renaming = !g_page.renaming.empty() && g_page.renaming == entry.path;
     bool changed = false;
+    control_index::register_dynamic(entry.name.c_str());
+    control_index::register_dynamic("Load");
+    control_index::register_dynamic("Overwrite with current");
+    control_index::register_dynamic("Rename");
+    control_index::register_dynamic("Duplicate");
+    control_index::register_dynamic("Delete");
 
     // Actions from the right edge: the menu of everything else, then the main action.
     constexpr float button = 24.0f;
@@ -318,6 +329,9 @@ void draw_config_library()
             constexpr float save_width = 90.0f;
             constexpr float row_gap = 8.0f;
             const auto has_folder = config::library().folder().has_value();
+            const control_index::section_scope configs_section{"CONFIGS"};
+            control_index::register_dynamic("New config");
+            control_index::register_dynamic("Save");
             if (hint_input("##new_config", "New config", g_page.new_name, sizeof(g_page.new_name),
                            std::max(120.0f, width - save_width - row_gap)))
                 save_new();

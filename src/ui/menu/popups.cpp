@@ -441,10 +441,16 @@ void settings_popup_row(const char* label, int rows, callback_ref callback)
     {
         begin_row(label, 0.0f);
         end_row();
+        // The popup body is row-drawing code: running it under the probe records its rows against this row without
+        // opening anything, and those rows stop at their own labels like every other row under the probe.
+        const control_index::popup_scope popup{label};
+        callback();
         return;
     }
     constexpr auto options_width = 20.0f;
     begin_row(label, options_width);
+    if (control_index::popup_requested())
+        ImGui::OpenPopup("##settings");
     ImGui::InvisibleButton("##settings_options", {options_width, 24.0f});
     const auto options_min = ImGui::GetItemRectMin();
     const auto options_max = ImGui::GetItemRectMax();
@@ -474,7 +480,10 @@ void settings_popup_row(const char* label, int rows, callback_ref callback)
 #endif
 
     const row_tip_panel_scope tip_panel{label};
-    settings_popup(options_min, options_max, rows, callback);
+    {
+        const control_index::popup_scope popup{label};
+        settings_popup(options_min, options_max, rows, callback);
+    }
     end_row();
 }
 
@@ -484,12 +493,16 @@ void toggle_popup_row(const char* label, bool& value, int rows, callback_ref cal
     {
         begin_row(label, 0.0f);
         end_row();
+        const control_index::popup_scope popup{label};
+        callback();
         return;
     }
     constexpr auto options_width = 20.0f;
     constexpr auto spacing = 6.0f;
     constexpr auto switch_width = 20.0f;
     begin_row(label, options_width + spacing + switch_width);
+    if (control_index::popup_requested())
+        ImGui::OpenPopup("##settings");
 
     ImGui::InvisibleButton("##settings_options", {options_width, 24.0f});
     const auto options_min = ImGui::GetItemRectMin();
@@ -523,7 +536,10 @@ void toggle_popup_row(const char* label, bool& value, int rows, callback_ref cal
     toggle_control(value);
 
     const row_tip_panel_scope tip_panel{label};
-    settings_popup(options_min, options_max, rows, callback);
+    {
+        const control_index::popup_scope popup{label};
+        settings_popup(options_min, options_max, rows, callback);
+    }
     end_row();
 }
 

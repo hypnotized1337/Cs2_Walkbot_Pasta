@@ -6,6 +6,7 @@
 #include <render/presentation.hpp>
 #include <render/text/localization.hpp>
 #include <scripting/runtime.hpp>
+#include <ui/menu/control_index.hpp>
 #include <ui/menu/library_widgets.hpp>
 #include <ui/overlay/overlay.hpp>
 #include <ui/presentation.hpp>
@@ -195,6 +196,13 @@ void script_details(const scripting::script_info& script, const std::vector<scri
 bool script_tile(const scripting::script_info& script, const float width)
 {
     auto& runtime = scripting::runtime();
+    // The tile and its action menu draw without the shared row helpers, so they register themselves; a hit switches to
+    // the page, since there is no row here to mark.
+    control_index::register_dynamic(script.name.c_str());
+    const auto expanded = g_page.expanded == script.id;
+    control_index::register_dynamic(expanded ? "Hide settings" : "Settings");
+    control_index::register_dynamic("Reload");
+    control_index::register_dynamic("Delete");
     auto* draw = ImGui::GetWindowDrawList();
     const auto min = ImGui::GetCursorScreenPos();
     const auto max = ImVec2{min.x + width, min.y + k_tile_height};
@@ -203,7 +211,6 @@ bool script_tile(const scripting::script_info& script, const float width)
     const auto hover_t = animate_state(g_hover_animations, ImGui::GetID("##tile"), hovered, 0.15f);
     tile_background(draw, min, max, hover_t, script.enabled);
 
-    const auto expanded = g_page.expanded == script.id;
     const auto controls = runtime.controls(script.id);
     bool changed = false;
 
@@ -237,6 +244,7 @@ bool script_tile(const scripting::script_info& script, const float width)
         ImGui::SetCursorScreenPos({x, min.y + (k_tile_height - 24.0f) * 0.5f});
         auto running = script.enabled;
         ImGui::PushID("##enabled");
+        control_index::register_dynamic("Enabled");
         toggle_control(running);
         ImGui::PopID();
         if (running != script.enabled)
@@ -248,6 +256,8 @@ bool script_tile(const scripting::script_info& script, const float width)
                 {
                     x -= 10.0f + 110.0f;
                     ImGui::SetCursorScreenPos({x, min.y + (k_tile_height - button) * 0.5f});
+                    control_index::register_dynamic(control.action_text.empty() ? "Copy link"
+                                                                                : control.action_text.c_str());
                     if (pill_button("##copy_link",
                                     control.action_text.empty() ? "Copy link" : control.action_text.c_str(), 110.0f,
                                     tone::accent))
@@ -311,12 +321,15 @@ constexpr std::array<const char*, 3> k_header_labels{"Refresh", "Import", "Open 
 
 void header_actions()
 {
+    control_index::register_dynamic(k_header_labels[0]);
     if (small_button("##refresh", glyph::none, k_header_labels[0]))
         scripting::runtime().refresh();
     ImGui::SameLine(0.0f, 8.0f);
+    control_index::register_dynamic(k_header_labels[1]);
     if (small_button("##import", glyph::import, k_header_labels[1]))
         bound_overlay().request_file(ui::overlay_t::file_request::import_lua);
     ImGui::SameLine(0.0f, 8.0f);
+    control_index::register_dynamic(k_header_labels[2]);
     if (small_button("##open_folder", glyph::folder, k_header_labels[2]))
         static_cast<void>(platform::windows::open_folder(scripting::runtime().scripts_path()));
 }
@@ -328,6 +341,7 @@ void draw_script_library()
         "script_library", "LUA SCRIPTS",
         [&]
         {
+            const control_index::section_scope scripts_section{"LUA SCRIPTS"};
             const auto width = ImGui::GetContentRegionAvail().x;
             if (scripting::runtime().scripts_path().empty())
             {
