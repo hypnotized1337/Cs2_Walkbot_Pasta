@@ -15,14 +15,31 @@ struct alias_row
 };
 
 // One table: labels that read well carry nothing, the rest are here. Matching also ignores spaces and hyphens, so
-// "bhop", "bunnyhop" and "bunny hop" all land here.
+// "bhop", "bunnyhop" and "bunny hop" all land here. The labels must be the exact text a row is drawn with, because the
+// lookup is by full label; a row that is renamed makes its alias row dead weight, never a wrong hit.
 constexpr alias_row k_aliases[]{
-    {"Enable Walk Bot", "walkbot walking bot path follow"},
-    {"Routes", "path source random recorded"},
-    {"Behaviour", "hunt enemies break obstacles turn camera"},
+    {"Enable Walk Bot", "walkbot walking bot path follow autowalk"},
+    {"Routes", "path source random recorded recording"},
+    {"Behaviour", "hunt enemies break obstacles turn camera stuck"},
     {"Enable Bunny Hop", "bhop bunnyhop hop auto jump"},
     {"Jump", "space bunny bhop hop"},
-    {"Configs", "profiles settings save load"},
+    {"Configs", "profiles settings save load config cfg preset"},
+    {"FOV", "fov field of view aim cone"},
+    {"Accent", "accent colour color theme tint"},
+    {"DPI Scale", "scale size dpi interface ui zoom"},
+    {"Chams Visible", "esp glow chams wallhack model"},
+    {"Chams Occluded", "esp glow chams wallhack occluded"},
+    {"Auto Scope", "scope scoped zoom sniper"},
+    {"Auto Crouch", "crouch duck low"},
+    {"Auto Knife", "knife melee stab"},
+    {"Auto Weapon Switch", "weapon switch swap pick"},
+    {"Aim Key", "aim aimbot key bind hold"},
+    {"Auto Reload", "reload ammo magazine"},
+    {"Bomb Info Panel", "bomb site timers plant defuse"},
+    {"Buy Menu", "buy shop purchase menu"},
+    {"Center Gap", "crosshair gap spacing spread"},
+    {"Cube Edge Color", "impact cubes edge colour color"},
+    {"Antialiasing", "antialiasing aa smooth lines"},
 };
 
 struct state_t

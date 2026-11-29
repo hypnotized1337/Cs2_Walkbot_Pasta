@@ -66,18 +66,35 @@ constexpr int k_max_results = 8;
     return false;
 }
 
+// A near miss: every letter of the query appears in order but not next to each other, so "wlkbot" still finds
+// "Enable Walk Bot". Two letters is the floor, otherwise the match means nothing.
+[[nodiscard]] bool subsequence(const std::string_view haystack, const std::string& needle)
+{
+    if (needle.size() < 2 || needle.size() > haystack.size())
+        return false;
+    std::size_t at = 0;
+    for (const char value : haystack)
+    {
+        if (value == needle[at] && ++at == needle.size())
+            return true;
+    }
+    return false;
+}
+
 [[nodiscard]] bool matches(const control_index::entry& item, const std::string& needle)
 {
     if (needle.empty())
         return true;
-    return contains_text(normalized(item.label), needle) || contains_text(normalized(item.section), needle) ||
+    const auto label = normalized(item.label);
+    const auto extra = normalized(control_index::alias(item.label));
+    return contains_text(label, needle) || contains_text(normalized(item.section), needle) ||
            contains_text(normalized(item.page), needle) || contains_text(normalized(item.subtab), needle) ||
-           contains_text(normalized(control_index::alias(item.label)), needle);
+           contains_text(extra, needle) || subsequence(label, needle) || subsequence(extra, needle);
 }
 
 // Exact label, label prefix, label substring, then the alias table on its own (exact word, word prefix, substring),
-// and only then a hit on the section or the page. Results keep the page order inside a rank, so the same query always
-// lists the same way.
+// then a hit on the section or the page, and last a near miss. Results keep the page order inside a rank, so the same
+// query always lists the same way.
 [[nodiscard]] int rank(const control_index::entry& item, const std::string& needle)
 {
     if (needle.empty())
@@ -96,6 +113,8 @@ constexpr int k_max_results = 8;
         return 4;
     if (contains_text(normalized(extra), needle))
         return 5;
+    if (subsequence(label, needle) || subsequence(normalized(extra), needle))
+        return 7;
     return 6;
 }
 
@@ -119,6 +138,8 @@ struct match_t
 {
     const control_index::entry* item{};
     int score{};
+    int page_first{};
+    int order{};
 };
 } // namespace
 
@@ -258,14 +279,29 @@ void menu_t::draw_finder(const float display_width, const float display_height)
     }
 
     const auto needle = normalized(m_finder_query);
+    // The page the menu is on wins ties, and with an empty field it wins outright: the first rows then answer "what can
+    // I touch here" before offering the rest of the menu.
+    const auto* current_page = k_page_names[m_page];
     auto found = std::vector<match_t>{};
+    auto order = 0;
     for (const auto& item : control_index::entries())
     {
-        if (matches(item, needle))
-            found.push_back({&item, rank(item, needle)});
+        if (!matches(item, needle))
+            continue;
+        // A page or tab hit is a fallback: it only switches where you are, so it never outranks a real control.
+        const auto fallback = item.kind == control_index::level::page || item.kind == control_index::level::subtab ? 8 : 0;
+        const auto here = item.page == current_page ? 0 : 1;
+        found.push_back({&item, fallback + (needle.empty() ? 0 : rank(item, needle)), here, order++});
     }
-    std::stable_sort(found.begin(), found.end(), [](const match_t& left, const match_t& right) {
-        return left.score < right.score;
+    std::stable_sort(found.begin(), found.end(), [&needle](const match_t& left, const match_t& right) {
+        // With no text typed, "same page first" is the only ordering there is.
+        if (needle.empty())
+            return left.page_first < right.page_first;
+        if (left.score != right.score)
+            return left.score < right.score;
+        if (left.page_first != right.page_first)
+            return left.page_first < right.page_first;
+        return left.order < right.order;
     });
     if (found.size() > static_cast<std::size_t>(k_max_results))
         found.resize(static_cast<std::size_t>(k_max_results));
