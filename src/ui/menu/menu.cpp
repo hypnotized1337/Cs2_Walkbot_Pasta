@@ -19,9 +19,6 @@
 
 #include <ui/menu/internal.hpp>
 #include <ui/overlay/overlay.hpp>
-#include <diagnostics/log_directory.hpp>
-
-#include <fstream>
 
 namespace ui
 {
@@ -85,9 +82,8 @@ void menu_t::poll_hotkey()
             m_index_warmed = false;
             m_index_probe_page = 0;
             m_index_probe_subtab = 0;
-            m_finder_open = false;
             // A finder left open when the menu closes must not keep the index recording every frame.
-            control_index::set_recording(false);
+            close_finder();
             m_open_pending = false;
         }
         else
@@ -378,24 +374,6 @@ void menu_t::index_pages()
     m_weapon_group = saved_weapon;
     m_visual_group = saved_visual;
     m_misc_group = saved_misc;
-}
-
-void menu_t::dump_index() const
-{
-    // Same folder the journal and the exported diagnostics report use, so there is one place to look.
-    const auto folder = diagnostics::default_logs_directory();
-    if (folder.empty())
-        return;
-    auto out = std::ofstream{folder / "finder_index.txt", std::ios::trunc};
-    if (!out)
-        return;
-    out << "page\tsubtab\tsection\tlabel\tkind\tlocked\tid\towner\talias\n";
-    for (const auto& item : control_index::entries())
-    {
-        out << item.page << '\t' << item.subtab << '\t' << item.section << '\t' << item.label << '\t'
-            << static_cast<int>(item.kind) << '\t' << (item.locked ? 1 : 0) << '\t' << item.id << '\t' << item.owner
-            << '\t' << control_index::alias(item.label) << '\n';
-    }
 }
 
 void menu_t::draw_content()

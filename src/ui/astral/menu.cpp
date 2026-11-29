@@ -18,7 +18,7 @@ using namespace ui::menu::detail;
 namespace
 {
 constexpr float k_header_height = 50.0f;
-constexpr float k_footer_height = 26.0f;
+constexpr float k_footer_height = 32.0f;
 constexpr float k_pasta_pi = 3.14159265358979323846f;
 
 // Menu chrome identity. The footer name is the single place to relabel the signed-in user; the header reuses the
@@ -246,16 +246,9 @@ void menu_t::draw_astral(float display_width, float display_height)
     // The finder opens on Ctrl+F unless a text field already has the keyboard: typing in one must never be taken for
     // the shortcut. ImGui's WantTextInput is the menu's own text-entry flag. Pressed again while it is up, the field
     // takes the keyboard with its text selected, so typing replaces the query instead of appending to it.
-    // Ctrl+Shift+F writes the index table beside the logs, the one way to read what the finder knows without the overlay.
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+    if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F, false))
     {
-        if (io.KeyShift)
-        {
-            dump_index();
-            m_notice_text = "Index written to the log folder";
-            m_notice_until = ImGui::GetTime() + 2.5;
-        }
-        else if (m_finder_open)
+        if (m_finder_open)
         {
             m_finder_focus_pending = true;
             m_finder_select_all = true;
