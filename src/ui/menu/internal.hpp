@@ -10,6 +10,8 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <span>
+#include <string_view>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -491,6 +493,39 @@ void begin_row(const char* label, float control_width);
 void clipped_row_text(const std::string_view text, const ImVec4 color = k_text_muted);
 
 void end_row();
+
+// Opt-in row tooltips. The Walk Bot page opens one scope over its cards; with no scope open, begin_row and end_row
+// behave exactly as before, so no other page can gain a tooltip or lose a cursor position from this.
+//
+// `panels` is the chain of open settings popups, innermost first, and is empty for a card row. It exists because a
+// label alone is ambiguous: "Distance" is a rear-defense radius on one card and a knife reach on another.
+using row_tip_lookup = const char* (*)(std::span<const std::string_view> panels, const char* label);
+
+class row_tip_scope
+{
+public:
+    // `forced` wins over every lookup inside the scope: the locked automation card has one sentence for all its rows,
+    // and it is shown without the long-hover delay because a disabled control cannot give any other feedback.
+    explicit row_tip_scope(row_tip_lookup lookup, const char* forced = nullptr, bool immediate = false);
+    ~row_tip_scope();
+    row_tip_scope(const row_tip_scope&) = delete;
+    row_tip_scope& operator=(const row_tip_scope&) = delete;
+
+private:
+    row_tip_lookup previous_lookup_;
+    const char* previous_forced_ = nullptr;
+    bool previous_immediate_ = false;
+};
+
+// Names the settings popup whose rows are about to be submitted, so their lookups can be qualified by its label.
+class row_tip_panel_scope
+{
+public:
+    explicit row_tip_panel_scope(const char* panel);
+    ~row_tip_panel_scope();
+    row_tip_panel_scope(const row_tip_panel_scope&) = delete;
+    row_tip_panel_scope& operator=(const row_tip_panel_scope&) = delete;
+};
 
 void toggle_control(bool& value);
 

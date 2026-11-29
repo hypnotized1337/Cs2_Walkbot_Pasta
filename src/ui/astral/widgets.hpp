@@ -112,6 +112,7 @@ bool input_text(const char* id, const char* hint, char* buf, size_t size);
 bool list_row(const char* label, const char* detail, bool selected);
 void separator();
 void tooltip(const char* text);
+void tooltip_now(const char* text);
 
 // Accessories sit right-aligned on the line of the previous item (checkbox, caption row).
 enum class settings_icon { plus, gear };

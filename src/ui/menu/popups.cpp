@@ -467,6 +467,7 @@ void settings_popup_row(const char* label, int rows, callback_ref callback)
         draw->AddCircleFilled({options_min.x + 4.0f + dot * 6.0f, dot_y}, 1.0f, packed(ImVec4{1, 1, 1, 1}), 10);
 #endif
 
+    const row_tip_panel_scope tip_panel{label};
     settings_popup(options_min, options_max, rows, callback);
     end_row();
 }
@@ -509,6 +510,7 @@ void toggle_popup_row(const char* label, bool& value, int rows, callback_ref cal
     ImGui::SetCursorScreenPos({options_max.x + spacing, options_min.y});
     toggle_control(value);
 
+    const row_tip_panel_scope tip_panel{label};
     settings_popup(options_min, options_max, rows, callback);
     end_row();
 }

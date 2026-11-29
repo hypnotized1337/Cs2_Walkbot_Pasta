@@ -431,6 +431,133 @@ void draw_section_title(ImDrawList* draw, ImVec2 position, float line_end_x, std
 #endif
 }
 
+namespace
+{
+// A row's tooltip hit box and the label it resolved to. This is a stack, not a single slot, because a settings popup
+// is submitted between its row's begin_row and end_row, so inner rows are live while the outer row is still open.
+struct row_tip_row_t
+{
+    const char* text = nullptr;
+    bool immediate = false;
+    bool hovered = false;
+    ImGuiID id = 0;
+    std::size_t depth = 0; // g_row_start_y_stack size while this row is open, so end_row can pair with it
+};
+
+struct row_tip_state_t
+{
+    row_tip_lookup lookup = nullptr;
+    const char* forced = nullptr;
+    bool immediate = false;
+    std::vector<std::string_view> panels;
+    std::vector<row_tip_row_t> rows;
+    ImGuiID timed_id = 0;
+    float hover_time = 0.0f;
+};
+
+[[nodiscard]] row_tip_state_t& row_tips()
+{
+    static row_tip_state_t state;
+    return state;
+}
+
+// 800 ms sits in the middle of the 700-1000 ms band the Walk Bot tooltips were specified with.
+constexpr auto k_row_tip_delay = 0.8f;
+
+void show_row_tip(const row_tip_row_t& tip)
+{
+    auto& tips = row_tips();
+    if (tip.text == nullptr || !tip.hovered)
+    {
+        if (tips.timed_id == tip.id)
+            tips.timed_id = 0;
+        return;
+    }
+    if (tips.timed_id != tip.id)
+    {
+        tips.timed_id = tip.id;
+        tips.hover_time = 0.0f;
+    }
+    if (!tip.immediate)
+    {
+        // Timed here instead of through HoverDelayNormal: the hit box is not a button, so it never owns the hover id
+        // that ImGui's own delay timer is keyed on.
+        tips.hover_time += ImGui::GetIO().DeltaTime;
+        if (tips.hover_time < k_row_tip_delay)
+            return;
+    }
+    const auto* text = render::localization::tr(tip.text);
+#if defined(VESTA_ASTRAL_MENU)
+    astral::widgets::tooltip_now(text);
+#else
+    ImGui::SetTooltip("%s", text);
+#endif
+}
+
+void push_row_tip(const char* label, const float row_top)
+{
+    auto& tips = row_tips();
+    if (tips.lookup == nullptr && tips.forced == nullptr)
+        return;
+    const auto* window = ImGui::GetCurrentWindow();
+    const auto min = ImVec2{window->Pos.x + ImGui::GetWindowContentRegionMin().x, row_top};
+    const auto max = ImVec2{window->Pos.x + ImGui::GetWindowContentRegionMax().x, row_top + k_row_height};
+    row_tip_row_t tip{};
+    tip.id = window->GetID("##row_tip");
+    tip.depth = g_row_start_y_stack.size();
+    // Never a button and never given overlap permission: it takes no click and never becomes the hover id, so the
+    // control submitted after it keeps its own hover and press. This box only reports where the pointer is.
+    ImGui::ItemAdd({min, max}, tip.id);
+    tip.hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled |
+                                      ImGuiHoveredFlags_AllowWhenOverlappedByItem);
+    if (tips.forced != nullptr)
+    {
+        tip.text = tips.forced;
+        tip.immediate = true;
+    }
+    else
+    {
+        tip.text = tips.lookup(tips.panels, label);
+        tip.immediate = tips.immediate;
+    }
+    tips.rows.push_back(tip);
+}
+} // namespace
+
+row_tip_scope::row_tip_scope(const row_tip_lookup lookup, const char* forced, const bool immediate)
+{
+    auto& tips = row_tips();
+    previous_lookup_ = tips.lookup;
+    previous_forced_ = tips.forced;
+    previous_immediate_ = tips.immediate;
+    tips.lookup = lookup;
+    tips.forced = forced;
+    tips.immediate = immediate;
+}
+
+row_tip_scope::~row_tip_scope()
+{
+    auto& tips = row_tips();
+    tips.lookup = previous_lookup_;
+    tips.forced = previous_forced_;
+    tips.immediate = previous_immediate_;
+}
+
+row_tip_panel_scope::row_tip_panel_scope(const char* panel)
+{
+    // "text###id" rows keep their popup id stable while the text changes; only the text names the panel.
+    const auto text = std::string_view{panel};
+    const auto split = text.find("###");
+    row_tips().panels.push_back(split == std::string_view::npos ? text : text.substr(0, split));
+}
+
+row_tip_panel_scope::~row_tip_panel_scope()
+{
+    auto& panels = row_tips().panels;
+    if (!panels.empty())
+        panels.pop_back();
+}
+
 void begin_row(const char* label, float control_width)
 {
     // "text###id": the text is shown, the id keeps the row (and its popup) the same while the text changes.
@@ -444,7 +571,9 @@ void begin_row(const char* label, float control_width)
     else
         ImGui::PushID(label);
     const auto y = ImGui::GetCursorPosY();
+    const auto row_top = ImGui::GetCursorScreenPos().y;
     g_row_start_y_stack.push_back(y);
+    push_row_tip(label, row_top);
     ImGui::SetCursorPosY(y + 5.0f);
     const auto* translated = render::localization::tr(label);
     const auto text_min = ImGui::GetCursorScreenPos();
@@ -474,12 +603,22 @@ void end_row()
 {
     if (g_row_start_y_stack.empty())
         return;
+    const auto row_depth = g_row_start_y_stack.size();
     const auto row_start_y = g_row_start_y_stack.back();
     g_row_start_y_stack.pop_back();
     ImGui::SetCursorPosY(row_start_y);
     const auto registered_height = std::max(0.0f, k_row_height - ImGui::GetStyle().ItemSpacing.y);
     ImGui::Dummy({0.0f, registered_height});
     ImGui::PopID();
+    // Shown after the control so the Astral tooltip replaces any debug-path one drawn during the row rather than
+    // stacking a second frame on top of it.
+    auto& tips = row_tips();
+    if (!tips.rows.empty() && tips.rows.back().depth == row_depth)
+    {
+        const auto tip = tips.rows.back();
+        tips.rows.pop_back();
+        show_row_tip(tip);
+    }
 }
 
 std::string key_name(int key)

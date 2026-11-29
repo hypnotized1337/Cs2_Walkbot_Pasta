@@ -13,6 +13,148 @@ namespace ui
 {
 using namespace ui::menu::detail;
 
+namespace
+{
+// Every tooltip the Walk Bot page shows, in one table. `panel` is the settings popup a row sits in ("" for a card
+// row); it is needed because a label alone is ambiguous — "Distance" is a rear-defense radius on one card and a knife
+// reach on another. Keep this table and docs/ui_remake/walkbot_tooltips.md in step: they are the same list.
+struct walk_tip_t
+{
+    const char* panel;
+    const char* label;
+    const char* text;
+};
+
+constexpr walk_tip_t k_walk_tips[]{
+    {"", "Enable Walk Bot",
+     "Turns the bot on. Off, it sends no input and the automation card below is disabled; its saved switches come back "
+     "when this is turned on again."},
+    {"", "Routes", "Where the route comes from: random nav-mesh points, or the routes you recorded on this map and side."},
+    {"", "Behaviour",
+     "How it moves and what it does on the way: hunting a seen enemy, turning the view, and breaking what is in the way."},
+    {"Behaviour", "Hunt Enemies", "Heads for a known enemy instead of the route, and back to the route source once there is none."},
+    {"Behaviour", "Turn Camera",
+     "Turns the view along the route. Aim, the trigger, the menu and your own mouse always win over this."},
+    {"Behaviour", "Break Obstacles",
+     "Attacks vents, boards and glass that block the way. Doors are opened whether this is on or off."},
+
+    {"", "Own Aim",
+     "The bot's own hand: a quick smooth turn onto the chosen hitboxes, then tracking. Its trigger is Autofire below."},
+    {"Own Aim", "Hand Speed", "How fast the hand turns: 1 is a quick player, 2 a very fast one."},
+    {"Own Aim", "Smoothing", "Extra ease on the fight hand on top of its speed: 0 is mechanical, 100 is calm."},
+    {"Own Aim", "Jitter", "Micro movement added to the hand while it tracks, in degrees."},
+    {"Own Aim", "Reaction Time (ms)", "How long a newly seen enemy has to stay in sight before the fight starts."},
+    {"Own Aim", "Body If Lethal", "Takes a chest shot instead of the head when the chest shot would already kill."},
+    {"Own Aim", "Hitboxes", "The hitboxes this hand may aim at: head, body, arms and legs, in any combination."},
+    {"Own Aim", "Multi-Point",
+     "Aims at several points per hitbox — the centre plus capsule ends and lateral points — instead of one centre."},
+    {"Multi-Point", "Performance",
+     "How many candidate points the geometry offers. High Performance is the cheapest per tick, Low the slowest."},
+    {"Multi-Point", "Cap Points", "Adds the ends of the hitbox capsule as aim points."},
+    {"Multi-Point", "Side Points", "Adds points to the sides of the hitbox capsule."},
+    {"Multi-Point", "Display Multipoints", "Draws the computed points on the target."},
+    {"Multi-Point", "Head Scale", "How far out from the head centre its points spread."},
+    {"Multi-Point", "Body Scale", "How far out from the chest centre its points spread."},
+    {"Multi-Point", "Limbs Scale", "How far out from the limb centres their points spread."},
+
+    {"", "Autofire (Triggerbot Settings)", "Fires when the bot's own aim is on a target, using the Triggerbot tab's settings."},
+    {"", "Spray Mode (Beta)", "Holds the trigger on SMGs, rifles and machine guns instead of one press per shot."},
+    {"Spray Mode (Beta)", "Settle Before First Shot (ms)",
+     "The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair."},
+    {"Spray Mode (Beta)", "Start Error", "Aim error in degrees the lock must come inside before the spray may start."},
+    {"Spray Mode (Beta)", "Keep Error", "Aim error the lock may drift to while spraying; past it the spray releases."},
+    {"Spray Mode (Beta)", "Spray Log (CSV)", "Writes one CSV row per spray tick to Documents\\PASTA\\logs. A debug aid."},
+
+    {"", "Rear Defense", "Turns at once onto an enemy in the cone behind you, with its own aim settings and weapon."},
+    {"Rear Defense", "Distance", "How far behind you the cone reaches, in game units."},
+    {"Rear Defense", "Rear FOV", "Full width of the cone, centred on the back of the view."},
+    {"Rear Defense", "Smoothing", "How the rear hand turns: 0 snaps, 100 turns like the normal fight hand."},
+    {"Rear Defense", "Hitboxes", "The hitboxes the rear hand may aim at."},
+    {"Rear Defense", "Weapon", "What it engages with: the firearm in hand or the knife slot."},
+    {"", "React To Hits",
+     "When a hit lands from an enemy out of view, turns quickly toward the likely shooter — the nearest enemy that can "
+     "see you — and fights once it is in view."},
+
+    {"", "Show Route", "Draws the route the bot is walking."},
+    {"Show Route", "Route Color", "The route line's colour."},
+    {"Show Route", "Route Thickness", "The route line's width in pixels."},
+    {"", "Show Nav Mesh", "Draws the nav mesh around you."},
+    {"Show Nav Mesh", "Mesh Color", "The nav mesh line colour."},
+    {"Show Nav Mesh", "Mesh Distance", "How far from you the nav mesh is drawn, in game units."},
+    {"", "Recorded Routes", "Draws the routes recorded on this map and side. Recording itself is the Record Route Key."},
+    {"Recorded Routes", "Record Route Key",
+     "Press it to start recording a route, walk it yourself, press it again to stop. Kept per map and side."},
+    {"Recorded Routes", "Folder", "Opens the folder the recorded routes are stored in."},
+
+    {"", "Auto Crouch",
+     "Holds the game's duck bind while the aimbot is on a living target; lifts it when that target dies or breaks the "
+     "sight line."},
+    {"", "Auto Scope",
+     "Scopes sniper rifles while the bot's own aim fights; after a kill it leaves the scope and draws the primary for "
+     "the next target."},
+    {"", "Auto Bonus Weapon",
+     "Taps the pickup key on an interval so a dropped weapon on the ground is taken without a key press of your own."},
+    {"Auto Bonus Weapon", "Pickup Key", "The game bind that picks a weapon up."},
+    {"Auto Bonus Weapon", "Interval", "How often the pickup key is tapped while a bonus weapon is waiting."},
+    {"", "Auto Knife", "Finishes an enemy inside knife range with slot 3 and a secondary attack instead of the gun."},
+    {"Auto Knife", "Distance", "The range in game units that counts as knife range."},
+    {"Auto Knife", "Respawn Grace (ms)",
+     "A respawned enemy cannot be knifed until this much time has passed since its spawn."},
+    {"Auto Knife", "Knife Only When Target Is AFK",
+     "Only knives an enemy that is standing still, so the bot does not chase an active player."},
+    {"Auto Knife", "Show Eligibility Debug", "Draws each enemy's knife anchor, spawn, moved flag and eligibility."},
+    {"", "Auto Health Shot",
+     "Below the health threshold, after a pause in damage and with no enemy close, draws the health shot, injects and "
+     "draws a firearm again. Works without the Walk Bot."},
+    {"Auto Health Shot", "Health Below", "Uses the health shot below this health."},
+    {"Auto Health Shot", "No Damage For", "Waits this long after the last damage before using the health shot."},
+    {"Auto Health Shot", "No Enemy Within", "Never starts a use while a living enemy is this close. 0 turns the check off."},
+    {"Auto Health Shot", "Use Bind", "The game bind that draws the health shot (X by default)."},
+    {"Auto Health Shot", "Show Debug", "Draws the Auto Health Shot state on screen."},
+    {"", "Auto Weapon Switch",
+     "When the firearm in hand runs dry, switches to the other firearm slot for a moment and back."},
+    {"Auto Weapon Switch", "Switch Delay", "Waits this long after the weapon runs dry before switching."},
+    {"Auto Weapon Switch", "Switch Back", "Switches back after this long. 0 never switches back."},
+    {"Auto Weapon Switch", "Primary Slot", "The key that selects the primary firearm, sent to the game."},
+    {"Auto Weapon Switch", "Pistol Slot", "The key that selects the pistol, sent to the game."},
+    {"Auto Weapon Switch", "Debug Log", "Writes the Auto Weapon Switch decisions to the log."},
+    {"", "Auto Reload",
+     "Reloads under half a magazine, but only when no enemy can get a line of fire during the reload."},
+
+    {"", "Auto Buy", "Buy-menu codes bought on spawn: each item has a code, a side and a money condition."},
+    {"Auto Buy", "Preset", "The preset being edited: the default one, or one per game mode."},
+    {"Auto Buy", "Own Preset", "Uses this mode's preset instead of the default one."},
+    {"Auto Buy", "One Random Item", "Buys one of the items that apply, at random, instead of all of them."},
+    {"Auto Buy", "Enabled", "This item is bought."},
+    {"Auto Buy", "Buy Code", "The digits pressed in the buy menu for this item."},
+    {"Auto Buy", "Side", "Which side buys this item."},
+    {"Auto Buy", "Money", "When the item is bought: always, below the amount, or at least the amount."},
+    {"Auto Buy", "Amount", "The money the money rule compares against."},
+    {"Auto Buy", "Remove Item", "Removes this item from the preset."},
+    {"Auto Buy", "Add Item", "Adds an empty item to the preset, up to ten."},
+};
+
+// The one sentence a locked automation row can give.
+constexpr auto k_automation_locked_tip = "Enable Walkbot to use these features";
+
+[[nodiscard]] const char* walk_tip_text_for(std::span<const std::string_view> panels, const char* label)
+{
+    const auto match = [label](const std::string_view panel) -> const char*
+    {
+        for (const auto& tip : k_walk_tips)
+            if (panel == tip.panel && std::string_view{tip.label} == label)
+                return tip.text;
+        return nullptr;
+    };
+    // Innermost popup first: a dynamic popup title ("Item 240 T") never matches, so the popup that opened it is tried
+    // next and the row still gets the text meant for it.
+    for (const auto panel : panels)
+        if (const auto* text = match(panel))
+            return text;
+    return match({});
+}
+} // namespace
+
 void menu_t::draw_walk_bot()
 {
     auto& p = config::general_settings;
@@ -35,6 +177,10 @@ void menu_t::draw_walk_bot()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
     ImGui::BeginChild("##walk_bot_cards", {772.0f, 578.0f}, false);
     begin_cards("##walk_bot_grid");
+
+    // The page's rows get a long-hover tooltip each; the table above holds their text. Nothing outside this scope
+    // gains one, so other pages render exactly as before.
+    const row_tip_scope row_tips{walk_tip_text_for};
 
     card_in_column("walk_bot", "WALK BOT", 3, 0,
                    [&]
@@ -140,7 +286,9 @@ void menu_t::draw_walk_bot()
         [&]
         {
             const auto automation_locked = !walk.enabled;
-            const auto controls_min = ImGui::GetCursorScreenPos();
+            // The locked card has one sentence for every row, and shows it without the long hover: a disabled control
+            // is the only place that sentence can come from, so it must not wait.
+            const row_tip_scope locked_rows{walk_tip_text_for, automation_locked ? k_automation_locked_tip : nullptr};
             if (automation_locked)
             {
                 ImGui::BeginDisabled();
@@ -250,14 +398,8 @@ void menu_t::draw_walk_bot()
             }
             if (automation_locked)
             {
-                const auto controls_max = ImGui::GetCursorScreenPos();
                 ImGui::PopStyleVar();
                 ImGui::EndDisabled();
-                if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
-                    ImGui::IsMouseHoveringRect(controls_min, controls_max))
-                {
-                    ImGui::SetTooltip("%s", render::localization::tr("Enable Walkbot to use these features"));
-                }
             }
         });
 
