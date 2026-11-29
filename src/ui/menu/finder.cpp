@@ -31,81 +31,72 @@ constexpr int k_max_results = 8;
     return static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
 }
 
-[[nodiscard]] bool contains_ci(const std::string_view haystack, const std::string_view needle)
+// Matching ignores case, spaces and hyphens, so "bunny hop", "bunnyhop" and "BUNNY-HOP" are the same query.
+[[nodiscard]] std::string normalized(const std::string_view text)
 {
-    if (needle.empty())
-        return true;
-    if (needle.size() > haystack.size())
-        return false;
-    for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i)
+    auto out = std::string{};
+    out.reserve(text.size());
+    for (const char value : text)
     {
-        std::size_t j = 0;
-        for (; j < needle.size(); ++j)
-        {
-            if (lower_char(haystack[i + j]) != lower_char(needle[j]))
-                break;
-        }
-        if (j == needle.size())
-            return true;
+        if (value == ' ' || value == '-' || value == '_')
+            continue;
+        out.push_back(lower_char(value));
     }
-    return false;
+    return out;
 }
 
-[[nodiscard]] bool starts_with_ci(const std::string_view text, const std::string_view prefix)
+[[nodiscard]] bool contains_text(const std::string& haystack, const std::string& needle)
 {
-    if (prefix.size() > text.size())
-        return false;
-    for (std::size_t i = 0; i < prefix.size(); ++i)
-    {
-        if (lower_char(text[i]) != lower_char(prefix[i]))
-            return false;
-    }
-    return true;
+    return !needle.empty() && haystack.find(needle) != std::string::npos;
 }
 
-[[nodiscard]] bool same_ci(const std::string_view text, const std::string_view other)
+[[nodiscard]] bool word_matches(const std::string_view words, const std::string& needle, const bool prefix_only)
 {
-    return text.size() == other.size() && starts_with_ci(text, other);
-}
-
-[[nodiscard]] bool matches(const control_index::entry& item, const std::string_view query)
-{
-    if (query.empty() || contains_ci(item.label, query) || contains_ci(item.section, query) ||
-        contains_ci(item.page, query) || contains_ci(item.subtab, query))
-    {
-        return true;
-    }
-    // Aliases are one space-separated string per label, so the words are tested separately: "recoil" and "control"
-    // both find the same row, and so does the whole phrase.
-    const auto extra = control_index::alias(item.label);
-    if (contains_ci(extra, query))
-        return true;
     std::size_t start = 0;
-    while (start < extra.size())
+    while (start < words.size())
     {
-        auto end = extra.find(' ', start);
+        auto end = words.find(' ', start);
         if (end == std::string_view::npos)
-            end = extra.size();
-        if (contains_ci(extra.substr(start, end - start), query))
+            end = words.size();
+        const auto word = normalized(words.substr(start, end - start));
+        if (prefix_only ? word.starts_with(needle) : word == needle)
             return true;
         start = end + 1;
     }
     return false;
 }
 
-// Exact label, then label prefix, then label substring, then a match on a section or an alias only. Results keep the
-// page order inside a rank, so the same query always lists the same way.
-[[nodiscard]] int rank(const control_index::entry& item, const std::string_view query)
+[[nodiscard]] bool matches(const control_index::entry& item, const std::string& needle)
 {
-    if (query.empty())
+    if (needle.empty())
+        return true;
+    return contains_text(normalized(item.label), needle) || contains_text(normalized(item.section), needle) ||
+           contains_text(normalized(item.page), needle) || contains_text(normalized(item.subtab), needle) ||
+           contains_text(normalized(control_index::alias(item.label)), needle);
+}
+
+// Exact label, label prefix, label substring, then the alias table on its own (exact word, word prefix, substring),
+// and only then a hit on the section or the page. Results keep the page order inside a rank, so the same query always
+// lists the same way.
+[[nodiscard]] int rank(const control_index::entry& item, const std::string& needle)
+{
+    if (needle.empty())
         return 2;
-    if (same_ci(item.label, query))
+    const auto label = normalized(item.label);
+    if (label == needle)
         return 0;
-    if (starts_with_ci(item.label, query))
+    if (label.starts_with(needle))
         return 1;
-    if (contains_ci(item.label, query))
+    if (contains_text(label, needle))
         return 2;
-    return 3;
+    const auto extra = control_index::alias(item.label);
+    if (word_matches(extra, needle, false))
+        return 3;
+    if (word_matches(extra, needle, true))
+        return 4;
+    if (contains_text(normalized(extra), needle))
+        return 5;
+    return 6;
 }
 
 [[nodiscard]] std::string location(const control_index::entry& item)
@@ -168,12 +159,37 @@ void menu_t::jump_to(const ImGuiID id, const std::string_view page, const std::s
     // reading k_weapon_groups[i + 1] on the last iteration runs one past the array and compares through whatever
     // pointer follows it.
     m_weapon_group = -1;
-    for (int i = 0; i + 1 < k_weapon_group_count; ++i)
+    if (target_page <= 1)
     {
-        if (subtab == k_weapon_groups[i + 1])
+        for (int i = 0; i + 1 < k_weapon_group_count; ++i)
         {
-            m_weapon_group = i;
-            break;
+            if (subtab == k_weapon_groups[i + 1])
+            {
+                m_weapon_group = i;
+                break;
+            }
+        }
+    }
+    else if (target_page == 2)
+    {
+        for (int i = 0; i < k_visual_group_count; ++i)
+        {
+            if (subtab == k_visual_groups[i])
+            {
+                m_visual_group = i;
+                break;
+            }
+        }
+    }
+    else if (target_page == 5)
+    {
+        for (int i = 0; i < k_misc_group_count; ++i)
+        {
+            if (subtab == k_misc_groups[i])
+            {
+                m_misc_group = i;
+                break;
+            }
         }
     }
     m_finder_open = false;
@@ -227,12 +243,12 @@ void menu_t::draw_finder(const float display_width, const float display_height)
         dim->AddRectFilled({win_max.x, win_min.y}, {g_menu_max.x, win_max.y}, dim_color);
     }
 
-    const auto query = std::string_view{m_finder_query};
+    const auto needle = normalized(m_finder_query);
     auto found = std::vector<match_t>{};
     for (const auto& item : control_index::entries())
     {
-        if (matches(item, query))
-            found.push_back({&item, rank(item, query)});
+        if (matches(item, needle))
+            found.push_back({&item, rank(item, needle)});
     }
     std::stable_sort(found.begin(), found.end(), [](const match_t& left, const match_t& right) {
         return left.score < right.score;

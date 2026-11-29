@@ -85,6 +85,17 @@ constexpr struct
     {"Show Debug", "debug overlay"},
     {"Debug Log", "log file"},
     {"Configs", "profiles settings save load"},
+    {"Enable Bunny Hop", "bhop bunnyhop hop auto jump"},
+    {"Jump", "space bunny bhop hop"},
+    {"Auto Fire", "autofire shoot shooter trigger"},
+    {"Recoil Control", "rcs recoil spray control"},
+    {"Aim Assist", "aim aimbot lock assist"},
+    {"Visuals", "esp glow chams skeleton"},
+    {"Watermark", "brand overlay text"},
+    {"Menu Scale", "dpi scale size ui size"},
+    {"Accent", "colour color theme tint"},
+    {"Lua Scripts", "lua script api mod"},
+    {"FOV", "field of view range cone"},
 };
 
 [[nodiscard]] float ring_window()
@@ -147,7 +158,19 @@ section_scope::~section_scope()
 ImGuiID record_row(const char* label, std::span<const std::string_view> popups)
 {
     auto& s = state();
-    if (label == nullptr || label[0] == '\0' || s.page.empty() || !popups.empty())
+    // Rows that own a popup panel are ordinary visible rows and stay indexed. What is left out is content drawn inside
+    // the popup itself: the finder has no way to open a panel, so those rows would only ever fail to reveal.
+    auto in_popup = false;
+    for (auto* window = GImGui->CurrentWindow; window != nullptr; window = window->ParentWindow)
+    {
+        if ((window->Flags & ImGuiWindowFlags_Popup) != 0)
+        {
+            in_popup = true;
+            break;
+        }
+    }
+    (void)popups;
+    if (label == nullptr || label[0] == '\0' || s.page.empty() || in_popup)
         return 0;
     // A row's id is only worth hashing while something reads the index or a jump is waiting for this row.
     if (!wanted() && s.focus_id == 0)
