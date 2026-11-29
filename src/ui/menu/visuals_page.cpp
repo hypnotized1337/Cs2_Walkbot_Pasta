@@ -519,7 +519,7 @@ void menu_t::draw_visuals()
         if (tab_button(tabs[i], m_visual_group == i) && m_visual_group != i)
         {
             m_visual_group = i;
-            reset_content_animation();
+            reset_subtab_animation();
         }
     }
 

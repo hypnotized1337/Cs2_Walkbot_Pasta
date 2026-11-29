@@ -25,6 +25,9 @@ public:
     [[nodiscard]] bool initialize();
     void shutdown();
     void set_capture(bool enabled, HWND foreground);
+    // Screen-space rect of the menu plus the game window it is drawn over. The hook keeps the pointer only inside
+    // them; anywhere else the click is passed on, so the menu cannot make the rest of the desktop unreachable.
+    void set_menu_region(const RECT& screen_rect, HWND game_root) noexcept;
     void pump_imgui(int origin_x, int origin_y, bool pump_pointer = true);
     [[nodiscard]] bool capture_ready() const noexcept { return m_hooks_ready.load(std::memory_order_acquire); }
 
@@ -42,6 +45,12 @@ private:
     std::atomic<bool> m_hooks_ready{};
     std::atomic<bool> m_capture{};
     std::atomic<HWND> m_capture_foreground{};
+    std::atomic<HWND> m_game_root{};
+    std::atomic<bool> m_region_valid{};
+    std::atomic<LONG> m_region_left{};
+    std::atomic<LONG> m_region_top{};
+    std::atomic<LONG> m_region_right{};
+    std::atomic<LONG> m_region_bottom{};
     std::array<std::atomic<bool>, 256> m_keys{};
     std::array<std::atomic<bool>, 256> m_key_pressed{};
     std::array<bool, 256> m_reported_keys{};

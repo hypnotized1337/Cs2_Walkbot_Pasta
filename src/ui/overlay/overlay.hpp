@@ -114,6 +114,8 @@ private:
     void synchronize_menu_focus();
     void set_menu_hit_testing(bool enabled);
     void synchronize_content_visibility();
+    // Moves the overlay between "in front of the game" and "only above the game, below other apps".
+    void apply_overlay_promotion(bool promoted);
     void apply_capture_policy();
     void apply_resource_priority();
     void synchronize_window_bounds();
@@ -154,6 +156,8 @@ private:
     bool m_input_visible{false};
     bool m_obs_bypass_observed{};
     bool m_obs_bypass_initialized{};
+    // Menu state the capture affinity was last applied for: an open menu is captured, a closed overlay is not.
+    bool m_capture_menu_open{};
     // Misc > Engine priority levels as applied (-1: not yet), and the game's CPU class they were planned against.
     int m_cpu_priority_applied{-1};
     int m_gpu_priority_applied{-1};
@@ -163,6 +167,8 @@ private:
     bool m_content_suppressed{};
     bool m_window_tracking_active{};
     bool m_window_in_band{}; // the overlay HWND lives in the SYSTEM_TOOLS band (see window_band.hpp)
+    bool m_overlay_promoted{true}; // currently above the game (topmost or SYSTEM_TOOLS band)
+    bool m_overlay_band_locked{};  // a demotion was requested but the window could not leave the topmost band
     bool m_input_router_active{};
     bool m_menu_interactive{};
     bool m_menu_hit_testing{};

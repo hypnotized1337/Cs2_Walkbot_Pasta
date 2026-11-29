@@ -196,9 +196,9 @@ void script_details(const scripting::script_info& script, const std::vector<scri
 bool script_tile(const scripting::script_info& script, const float width)
 {
     auto& runtime = scripting::runtime();
-    // The tile and its action menu draw without the shared row helpers, so they register themselves; a hit switches to
-    // the page, since there is no row here to mark.
-    control_index::register_dynamic(script.name.c_str());
+    // The tile and its action menu draw without the shared row helpers, so they register themselves. The name keeps its
+    // id: the jump switches to this page and the tile marks itself at the end of the draw.
+    const auto name_id = control_index::register_dynamic(script.name.c_str());
     const auto expanded = g_page.expanded == script.id;
     control_index::register_dynamic(expanded ? "Hide settings" : "Settings");
     control_index::register_dynamic("Reload");
@@ -245,7 +245,7 @@ bool script_tile(const scripting::script_info& script, const float width)
         auto running = script.enabled;
         ImGui::PushID("##enabled");
         control_index::register_dynamic("Enabled");
-        toggle_control(running);
+        toggle_control(running, "Enabled");
         ImGui::PopID();
         if (running != script.enabled)
             runtime.set_enabled(script.id, running);
@@ -303,6 +303,19 @@ bool script_tile(const scripting::script_info& script, const float width)
     }
     draw->AddText({text_x, min.y + 31.0f}, packed(color), subtitle.c_str());
     draw->PopClipRect();
+
+    // A jump at this script's name marks the whole tile, the same ring the config tiles wear. Without it the finder
+    // could list a script, switch to this page, and then report it as not visible.
+    const auto ring = control_index::reveal_ring(name_id);
+    if (ring > 0.01f)
+    {
+        auto wash = k_accent;
+        wash.w = 0.16f * ring;
+        auto edge = k_accent;
+        edge.w = 0.92f * ring;
+        draw->AddRectFilled(min, max, packed(wash), 6.0f);
+        draw->AddRect(min, max, packed(edge), 6.0f, 0, 2.0f);
+    }
 
     ImGui::SetCursorScreenPos({min.x, max.y + k_tile_gap});
     if (expanded && !changed)

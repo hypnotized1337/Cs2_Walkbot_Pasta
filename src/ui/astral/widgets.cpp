@@ -451,9 +451,49 @@ ImVec2 AccessoryCenter(ImGuiID id, float width)
     return center;
 }
 
+// A finder jump arms one row id. The row that takes it scrolls itself into view and pulses once, so the control that
+// was picked is the thing that moves when its page appears. The id is taken straight after ItemAdd, while the row is
+// still the last item, so the scroll is centred on this row and not on the one above it.
+void reveal_row(const ImGuiID row_id)
+{
+    if (row_id == 0 || !ui::control_index::consume_focus(row_id))
+        return;
+    ImGui::SetScrollHereY(0.5f);
+    // A panel scrolls through its own eased target, which would pull the row back; move that target with the jump.
+    context_t& c = g_ctx;
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const auto row_middle = ImGui::GetItemRectMin().y + ImGui::GetItemRectSize().y * 0.5f;
+    const auto target = window->Scroll.y + row_middle - (window->Pos.y + window->Size.y * 0.5f);
+    c.state.SetFloat(ImHashStr("scroll_target", 0, window->ID), ImClamp(target, 0.0f, window->ScrollMax.y));
+}
+
+void focus_pulse(ImDrawList* dl, const ImRect& row, const ImGuiID row_id)
+{
+    const auto alpha = row_id != 0 ? ui::control_index::ring_alpha(row_id) : 0.0f;
+    if (dl == nullptr || alpha <= 0.01f)
+        return;
+    context_t& c = g_ctx;
+    // Equal padding on all four sides: the old box only grew sideways, so the hard edge sat right on the row's top and
+    // bottom and the highlight read as a strip pasted onto the row instead of a frame around it.
+    const auto grow = scaled_px(4.0f);
+    const auto lift = scaled_px(2.0f);
+    const ImRect box(ImVec2(row.Min.x - grow, row.Min.y - lift), ImVec2(row.Max.x + grow, row.Max.y + lift));
+    const auto rounding = px(c.m.frame_rounding);
+    const auto stroke = px(2.0f);
+    // The row's own accent flash: a wash dark enough to leave the label readable, a halo, and a hard edge. It blinks
+    // off entirely between cycles, which is what makes it read as "this one" rather than as another hover state.
+    dl->AddRectFilled(box.Min, box.Max, draw::col(c.pal.accent, 0.26f * alpha), rounding);
+    draw::glow(dl, box.Min, box.Max, rounding, draw::col(c.pal.accent, 0.45f * alpha), px(9.0f));
+    // AddRect centres the line on its path, so half the stroke fell outside the wash and made the frame look shifted by
+    // a pixel against the fill; insetting by half a stroke puts the edge on the wash's own boundary.
+    const ImVec2 inset{stroke * 0.5f, stroke * 0.5f};
+    dl->AddRect(box.Min + inset, box.Max - inset, draw::col(c.pal.accent, 0.95f * alpha), rounding - inset.x, 0,
+                stroke);
+}
+
 bool slider_impl(const char* label, float* v, float min, float max, const char* fmt, formatter_t formatter, bool integer)
 {
-    ui::control_index::record_row(label, {});
+    const auto row_id = ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     context_t& c = g_ctx;
@@ -463,6 +503,7 @@ bool slider_impl(const char* label, float* v, float min, float max, const char* 
     const ImRect bb(pos, ImVec2(pos.x + w, pos.y + scaled_px(c.m.slider_h)));
     ImGui::ItemSize(bb, 0.0f);
     if (!ImGui::ItemAdd(bb, id)) return false;
+    reveal_row(row_id);
 
     bool hovered = false, held = false;
     ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_PressedOnClick);
@@ -515,15 +556,24 @@ bool slider_impl(const char* label, float* v, float min, float max, const char* 
             draw::rect_gradient(dl, track.Min, track.Max, draw::col(c.pal.accent), draw::col(c.pal.accent_end), tr, 0, true);
             dl->PopClipRect();
         }
+
+        // The thumb rides the fill's animated edge, so a drag glides instead of stepping, and it swells under the
+        // pointer with an accent halo, which keeps the control's state readable without moving the track itself.
+        const auto knob_radius = scaled_px(2.2f) + scaled_px(1.3f) * hot;
+        const ImVec2 knob{fill_x, track.GetCenter().y};
+        draw::glow(dl, knob - ImVec2{knob_radius, knob_radius}, knob + ImVec2{knob_radius, knob_radius}, knob_radius,
+                   draw::col(c.pal.accent, 0.16f + 0.24f * hot), px(4.0f) + px(4.0f) * hot);
+        dl->AddCircleFilled(knob, knob_radius, draw::col(draw::mix(c.pal.text_soft, c.pal.text, ImMax(hot, act))));
     }
     ImGui::RenderNavCursor(bb, id);
     auto_tooltip(label);
+    focus_pulse(window->DrawList, ImRect(pos, ImVec2(pos.x + w, bb.Max.y)), row_id);
     return changed;
 }
 
 bool combo_impl(const char* label, int* current, unsigned* mask, const char* const items[], int count)
 {
-    ui::control_index::record_row(label, {});
+    const auto row_id = ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems || count <= 0) return false;
     context_t& c = g_ctx;
@@ -540,6 +590,7 @@ bool combo_impl(const char* label, int* current, unsigned* mask, const char* con
     const ImRect frame(ImVec2(pos.x, pos.y + top), total.Max);
     ImGui::ItemSize(ImRect(total.Min, ImVec2(total.Max.x, total.Max.y - 1.0f)), 0.0f); // frames overhang their row by 1px
     if (!ImGui::ItemAdd(total, id)) return false;
+    reveal_row(row_id);
 
     const ImGuiID popup_id = ImHashStr("##dropdown", 0, id);
     bool hovered = false, held = false;
@@ -575,6 +626,7 @@ bool combo_impl(const char* label, int* current, unsigned* mask, const char* con
     }
     ImGui::RenderNavCursor(frame, id);
     auto_tooltip(has_label ? label : nullptr);
+    focus_pulse(window->DrawList, total, row_id);
 
     return dropdown(popup_id, frame, items, count, current, mask, preview, scaled_px(c.m.frame_text_x));
 }
@@ -882,7 +934,7 @@ ImRect panel_inner_rect()
 
 bool checkbox(const char* label, bool* v)
 {
-    ui::control_index::record_row(label, {});
+    const auto row_id = ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     context_t& c = g_ctx;
@@ -900,6 +952,7 @@ bool checkbox(const char* label, bool* v)
     ImGui::ItemSize(bb, 0.0f);
     ImGui::SetNextItemAllowOverlap();
     if (!ImGui::ItemAdd(bb, id)) return false;
+    reveal_row(row_id);
 
     bool hovered = false, held = false;
     const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
@@ -927,6 +980,7 @@ bool checkbox(const char* label, bool* v)
     }
     ImGui::RenderNavCursor(bb, id);
     auto_tooltip(label);
+    focus_pulse(window->DrawList, ImRect(pos, ImVec2(content_right(window), pos.y + row_h)), row_id);
     return pressed;
 }
 
@@ -969,7 +1023,7 @@ void caption(const char* text)
 
 void color_row(const char* label, color_value_t* color, bool alpha)
 {
-    ui::control_index::record_row(label, {});
+    const auto row_id = ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return;
     context_t& c = g_ctx;
@@ -980,6 +1034,7 @@ void color_row(const char* label, color_value_t* color, bool alpha)
     const ImRect bb(pos, ImVec2(pos.x + tw, pos.y + scaled_px(c.m.row_h)));
     ImGui::ItemSize(bb, 0.0f);
     if (!ImGui::ItemAdd(bb, id)) return;
+    reveal_row(row_id);
     const bool hovered = ImGui::IsItemHovered();
     const float hot = animate(id, "hot", hovered ? 1.0f : 0.0f, 18.0f, 0.0f);
     {
@@ -991,6 +1046,7 @@ void color_row(const char* label, color_value_t* color, bool alpha)
     char dot_id[64];
     ImFormatString(dot_id, IM_ARRAYSIZE(dot_id), "%.*s##dot", static_cast<int>(label_end - label), label);
     color_dot(dot_id, color, alpha);
+    focus_pulse(window->DrawList, ImRect(pos, ImVec2(content_right(window), pos.y + scaled_px(c.m.row_h))), row_id);
 }
 
 bool button(const char* label, float width, bool accent)
@@ -1050,7 +1106,7 @@ bool input_text(const char* id, const char* hint, char* buf, size_t size)
 
 bool list_row(const char* label, const char* detail, bool selected)
 {
-    ui::control_index::record_row(label, {});
+    const auto row_id = ui::control_index::record_row(label, {});
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     context_t& c = g_ctx;
@@ -1059,6 +1115,7 @@ bool list_row(const char* label, const char* detail, bool selected)
     const ImRect bb(pos, ImVec2(content_right(window), pos.y + scaled_px(c.m.list_row_h)));
     ImGui::ItemSize(bb, 0.0f);
     if (!ImGui::ItemAdd(bb, id)) return false;
+    reveal_row(row_id);
     bool hovered = false, held = false;
     const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     const float hot = animate(id, "hot", hovered ? 1.0f : 0.0f, 18.0f, 0.0f);
@@ -1083,6 +1140,7 @@ bool list_row(const char* label, const char* detail, bool selected)
         draw::text_cap_centered(dl, c.fonts.regular, fs, bb.Max.x - scaled_px(12.0f) - dw, bb.GetCenter().y, draw::col(c.pal.text_dim), detail);
     }
     ImGui::RenderNavCursor(bb, id);
+    focus_pulse(window->DrawList, bb, row_id);
     return pressed;
 }
 

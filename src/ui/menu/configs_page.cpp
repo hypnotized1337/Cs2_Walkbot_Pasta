@@ -174,7 +174,7 @@ bool config_tile(const config::library_entry& entry, const float width)
     const auto broken = entry.problem != config::file::problem::none;
     const auto renaming = !g_page.renaming.empty() && g_page.renaming == entry.path;
     bool changed = false;
-    control_index::register_dynamic(entry.name.c_str());
+    const auto name_id = control_index::register_dynamic(entry.name.c_str());
     control_index::register_dynamic("Load");
     control_index::register_dynamic("Overwrite with current");
     control_index::register_dynamic("Rename");
@@ -278,6 +278,19 @@ bool config_tile(const config::library_entry& entry, const float width)
         }
         draw->AddText({text_x, min.y + 37.0f}, packed(color), subtitle.c_str());
         draw->PopClipRect();
+    }
+
+    // The tile a config search picked wears the jump ring. Runtime rows have no shared-row helper to consume the jump,
+    // so this is where the pending id turns into the breath.
+    const auto ring = control_index::reveal_ring(name_id);
+    if (ring > 0.01f)
+    {
+        auto wash = k_accent;
+        wash.w = 0.16f * ring;
+        auto edge = k_accent;
+        edge.w = 0.92f * ring;
+        draw->AddRectFilled(min, max, packed(wash), 6.0f);
+        draw->AddRect(min, max, packed(edge), 6.0f, 0, 2.0f);
     }
 
     ImGui::SetCursorScreenPos({min.x, max.y + k_tile_gap});

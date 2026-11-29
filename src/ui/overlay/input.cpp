@@ -214,6 +214,23 @@ void input_router::set_capture(const bool enabled, const HWND foreground)
     }
 }
 
+void input_router::set_menu_region(const RECT& screen_rect, const HWND game_root) noexcept
+{
+    const bool valid = screen_rect.right > screen_rect.left && screen_rect.bottom > screen_rect.top;
+    // Drop the flag first: the hook may read a half-written rect for one event, and an empty region only makes it
+    // treat that event as somebody else's, which is the safe direction.
+    m_region_valid.store(false, std::memory_order_release);
+    m_game_root.store(game_root, std::memory_order_release);
+    if (valid)
+    {
+        m_region_left.store(screen_rect.left, std::memory_order_relaxed);
+        m_region_top.store(screen_rect.top, std::memory_order_relaxed);
+        m_region_right.store(screen_rect.right, std::memory_order_relaxed);
+        m_region_bottom.store(screen_rect.bottom, std::memory_order_relaxed);
+    }
+    m_region_valid.store(valid, std::memory_order_release);
+}
+
 void input_router::pump_imgui(const int origin_x, const int origin_y, const bool pump_pointer)
 {
     auto& io = ImGui::GetIO();
@@ -302,13 +319,18 @@ LRESULT CALLBACK input_router::keyboard_proc(const int code, const WPARAM messag
     const bool capture = router->m_capture.load(std::memory_order_relaxed) &&
                          router->m_capture_foreground.load(std::memory_order_relaxed) == active_root_window();
     const bool injected = (event.flags & LLKHF_INJECTED) != 0;
-    if (capture && !injected && (down || up) && event.vkCode < router->m_keys.size())
+    // Win-key shortcuts and the screenshot key stay with Windows even while the menu owns the keyboard: opening the
+    // snipping tool or another app must not require closing the menu first. Nothing is recorded from them, so a
+    // shortcut cannot leak letters into a focused text row.
+    const bool system_shortcut = event.vkCode == VK_SNAPSHOT || (::GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
+                                 (::GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+    if (capture && !injected && !system_shortcut && (down || up) && event.vkCode < router->m_keys.size())
     {
         const bool previous = router->m_keys[event.vkCode].exchange(down, std::memory_order_acq_rel);
         if (down && !previous)
             router->m_key_pressed[event.vkCode].store(true, std::memory_order_release);
     }
-    if (!capture || injected || passthrough_key(event.vkCode))
+    if (!capture || injected || system_shortcut || passthrough_key(event.vkCode))
     {
         return ::CallNextHookEx(nullptr, code, message, parameter);
     }
@@ -375,9 +397,30 @@ LRESULT CALLBACK input_router::mouse_proc(const int code, const WPARAM message, 
     {
         return ::CallNextHookEx(nullptr, code, message, parameter);
     }
+    // Movement is never consumed: the menu only needs positions, and the pointer must stay usable to drag a slider
+    // out of the window if need be.
     if (message == WM_MOUSEMOVE)
         return ::CallNextHookEx(nullptr, code, message, parameter);
-    return 1;
+    // The pointer belongs to the menu over the menu rectangle and over the game window (which is where its popups,
+    // tooltips and the first-run guide live). Everywhere else it belongs to the desktop: the taskbar, another app on
+    // a second monitor, the desktop itself. Those clicks used to be eaten, which made the whole screen dead while the
+    // menu was open.
+    const bool over_menu = [&]
+    {
+        if (!router->m_region_valid.load(std::memory_order_acquire))
+            return false;
+        const RECT region{router->m_region_left.load(std::memory_order_relaxed),
+                          router->m_region_top.load(std::memory_order_relaxed),
+                          router->m_region_right.load(std::memory_order_relaxed),
+                          router->m_region_bottom.load(std::memory_order_relaxed)};
+        return ::PtInRect(&region, event.pt) != FALSE;
+    }();
+    const HWND game = router->m_game_root.load(std::memory_order_acquire);
+    const HWND hit = game ? ::WindowFromPoint(event.pt) : nullptr;
+    const bool over_game = hit != nullptr && ::GetAncestor(hit, GA_ROOT) == game;
+    if (over_menu || over_game)
+        return 1;
+    return ::CallNextHookEx(nullptr, code, message, parameter);
 }
 
 void input_router::thread_main(const std::stop_token stop)

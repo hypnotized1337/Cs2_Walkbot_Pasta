@@ -19,7 +19,6 @@ namespace
 {
 constexpr float k_header_height = 50.0f;
 constexpr float k_footer_height = 32.0f;
-constexpr float k_pasta_pi = 3.14159265358979323846f;
 
 // Menu chrome identity. The footer name is the single place to relabel the signed-in user; the header reuses the
 // product name so the two can never drift apart.
@@ -33,141 +32,58 @@ constexpr float k_footer_inset = 13.0f;
 constexpr float k_footer_avatar_radius = 7.0f;
 constexpr float k_footer_label_gap = 7.0f;
 
-[[nodiscard]] ImVec2 pasta_point(const ImVec2 center, const float scale, const float cosine, const float sine,
-                                const float x, const float y)
+// Stars replace the old pasta field: the header reads as a strip of night sky, so the decoration is a slow drift of
+// four-point sparkles over the accent gradient, thinning out at both edges and twinkling out of phase.
+[[nodiscard]] float star_hash(const int index, const int salt)
 {
-    return {center.x + (x * cosine - y * sine) * scale, center.y + (x * sine + y * cosine) * scale};
+    const auto value = std::sin(static_cast<float>(index) * 127.1f + static_cast<float>(salt) * 311.7f) * 43758.5453f;
+    return value - std::floor(value);
 }
 
-// Small silhouettes, all built around the particle center so the field can rotate and drift them without separate
-// state: farfalle, penne rigate, conchiglie and rotelle, the four pasta types from the reference sheet that keep
-// their silhouette at header size. At this size a shape only has a handful of pixels, so every outline stays convex
-// and every stroke stays thick: thin wiggles read as noise instead of pasta.
-void pasta_bowtie(ImDrawList& draw, const ImVec2 center, const float scale, const float angle, const ImU32 color)
+void sparkle(ImDrawList& draw, const ImVec2 center, const float radius, const ImU32 color)
 {
-    const auto cosine = std::cos(angle);
-    const auto sine = std::sin(angle);
-    const auto point = [&](const float x, const float y) { return pasta_point(center, scale, cosine, sine, x, y); };
-    // Farfalle: two triangular wings that overlap at the centre line, so the pinch stays solid without a hub that
-    // would turn the whole silhouette into an asterisk.
-    const ImVec2 left[]{point(-1.0f, -0.64f), point(0.04f, -0.22f), point(0.04f, 0.22f), point(-1.0f, 0.64f)};
-    const ImVec2 right[]{point(1.0f, -0.64f), point(1.0f, 0.64f), point(-0.04f, 0.22f), point(-0.04f, -0.22f)};
-    draw.AddConvexPolyFilled(left, 4, color);
-    draw.AddConvexPolyFilled(right, 4, color);
-}
-
-void pasta_penne(ImDrawList& draw, const ImVec2 center, const float scale, const float angle, const ImU32 color)
-{
-    const auto cosine = std::cos(angle);
-    const auto sine = std::sin(angle);
-    const auto point = [&](const float x, const float y) { return pasta_point(center, scale, cosine, sine, x, y); };
-    // Penne rigate: the diagonal-cut tube plus two ridges scored along its length, the detail that keeps it from
-    // reading as a plain bar at this size.
-    const ImVec2 body[]{point(-0.95f, -0.40f), point(0.68f, -0.40f), point(0.95f, 0.40f), point(-0.68f, 0.40f)};
-    draw.AddConvexPolyFilled(body, 4, color);
-    constexpr float k_ridges[]{-0.14f, 0.14f};
-    for (const auto offset : k_ridges)
-        draw.AddLine(point(-0.72f, offset), point(0.72f, offset), IM_COL32(0, 0, 0, 42), 0.8f);
-}
-
-void pasta_shell(ImDrawList& draw, const ImVec2 center, const float scale, const float angle, const ImU32 color)
-{
-    const auto cosine = std::cos(angle);
-    const auto sine = std::sin(angle);
-    const auto point = [&](const float x, const float y) { return pasta_point(center, scale, cosine, sine, x, y); };
-    // Conchiglie: a fan body, three bumps along the outer edge for the scallops and three scored ribs. The bumps are
-    // separate circles so the outline stays convex, which is what ImDrawList fills reliably at this size.
-    constexpr int k_segments = 16;
-    ImVec2 fan[k_segments + 2];
-    fan[0] = point(0.0f, 0.58f);
-    for (int i = 0; i <= k_segments; ++i)
-    {
-        const auto t = static_cast<float>(i) / static_cast<float>(k_segments);
-        const auto arc = 1.08f * k_pasta_pi + t * 0.84f * k_pasta_pi;
-        fan[i + 1] = point(std::cos(arc) * 0.86f, std::sin(arc) * 0.86f);
-    }
-    draw.AddConvexPolyFilled(fan, k_segments + 2, color);
-    constexpr float k_scallops[]{1.19f, 1.50f, 1.81f};
-    for (const auto scallop : k_scallops)
-    {
-        const auto arc = scallop * k_pasta_pi;
-        draw.AddCircleFilled(point(std::cos(arc) * 0.86f, std::sin(arc) * 0.86f), scale * 0.12f, color);
-    }
-    constexpr float k_ribs[]{1.22f, 1.50f, 1.78f};
-    for (const auto rib : k_ribs)
-    {
-        const auto arc = rib * k_pasta_pi;
-        draw.AddLine(fan[0], point(std::cos(arc) * 0.72f, std::sin(arc) * 0.72f), IM_COL32(0, 0, 0, 38), 0.9f);
-    }
-}
-
-void pasta_rotelle(ImDrawList& draw, const ImVec2 center, const float scale, const float angle, const ImU32 color)
-{
-    const auto cosine = std::cos(angle);
-    const auto sine = std::sin(angle);
-    const auto point = [&](const float x, const float y) { return pasta_point(center, scale, cosine, sine, x, y); };
-    // Rotelle: a rim, a hub and four spokes. The spokes are what keep it from reading as a plain letter O.
-    draw.AddCircle(center, scale * 0.80f, color, 20, scale * 0.24f);
-    draw.AddCircleFilled(center, scale * 0.15f, color);
-    for (int i = 0; i < 4; ++i)
-    {
-        const auto arc = static_cast<float>(i) * 0.5f * k_pasta_pi;
-        draw.AddLine(point(std::cos(arc) * 0.15f, std::sin(arc) * 0.15f),
-                     point(std::cos(arc) * 0.68f, std::sin(arc) * 0.68f), color, scale * 0.17f);
-    }
-}
-
-void pasta_particle(ImDrawList& draw, const int index, const ImVec2 center, const float scale, const float angle,
-                    const ImU32 color)
-{
-    switch (index % 4)
-    {
-    case 0: pasta_bowtie(draw, center, scale, angle, color); break;
-    case 1: pasta_penne(draw, center, scale, angle, color); break;
-    case 2: pasta_shell(draw, center, scale, angle, color); break;
-    default: pasta_rotelle(draw, center, scale, angle, color); break;
-    }
+    // Two thin diamonds crossing at the centre: crisp at header size, where a filled star polygon would smear into a
+    // blob, and the overlap gives the core its extra brightness for free.
+    const auto waist = std::max(0.65f, radius * 0.19f);
+    const ImVec2 vertical[]{ImVec2{center.x, center.y - radius}, ImVec2{center.x + waist, center.y},
+                            ImVec2{center.x, center.y + radius}, ImVec2{center.x - waist, center.y}};
+    const ImVec2 horizontal[]{ImVec2{center.x, center.y - waist}, ImVec2{center.x + radius, center.y},
+                              ImVec2{center.x, center.y + waist}, ImVec2{center.x - radius, center.y}};
+    draw.AddConvexPolyFilled(vertical, 4, color);
+    draw.AddConvexPolyFilled(horizontal, 4, color);
 }
 
 void header_decoration(ImDrawList& draw, const ImVec2 origin, const ImVec2 size)
 {
     const auto time = static_cast<float>(ImGui::GetTime());
     draw.PushClipRect(origin, origin + size, true);
-    for (int ribbon = 0; ribbon < 2; ++ribbon)
+    // Three size layers: dust, small stars and the few big sparkles the reference puts between them. Every value is a
+    // hash of the index, so the field is the same every launch and never clumps or flickers between frames.
+    constexpr int k_star_count = 84;
+    for (int i = 0; i < k_star_count; ++i)
     {
-        for (int i = 0; i <= 72; ++i)
-        {
-            const auto x = size.x * static_cast<float>(i) / 72.0f;
-            const auto y = size.y * 0.5f + std::sin(x / size.x * 6.28f + time * 0.42f + ribbon * 2.89f) * 13.5f;
-            draw.PathLineTo(origin + ImVec2{x, y});
-        }
-        draw.PathStroke(IM_COL32(255, 255, 255, 22), ImDrawFlags_None, 1.0f);
-    }
-    // The field occupies the clear space between the wordmark and the section icons. Drift, bob and turn are all
-    // functions of ImGui time, so opening the menu always resumes the same deterministic animation.
-    constexpr int k_pasta_count = 8;
-    constexpr float k_field_left = 160.0f;
-    constexpr float k_field_width = 236.0f;
-    for (int i = 0; i < k_pasta_count; ++i)
-    {
-        // Evenly spaced lanes that sway around their slot: the field drifts as one band, so the shapes never bunch
-        // into a clump the way independent speeds do after a few minutes of menu time.
-        const auto lane = static_cast<float>(i) / static_cast<float>(k_pasta_count) * k_field_width;
-        const auto drift = std::fmod(lane + time * 3.4f + std::sin(time * 0.5f + static_cast<float>(i) * 1.7f) * 3.0f,
-                                     k_field_width);
-        const auto x = k_field_left + drift;
-        const auto y = 12.0f + std::fmod(static_cast<float>(i) * 11.3f, 26.0f) +
-                       std::sin(time * 0.7f + static_cast<float>(i) * 1.9f) * 1.3f;
-        // A shallow shared tilt keeps every silhouette readable as pasta; arbitrary spins turned them into glyphs.
-        const auto scale = 5.8f + static_cast<float>(i % 3) * 0.45f;
-        const auto angle = -0.28f + static_cast<float>(i % 4) * 0.16f;
-        const auto edge = std::clamp(std::min(drift, k_field_width - drift) / 10.0f, 0.0f, 1.0f);
-        // Steady alpha: a twinkle made half the field look faded and dirty on the light accent bar.
-        const auto alpha = static_cast<int>(236.0f * edge);
-        pasta_particle(draw, i, origin + ImVec2{x, y}, scale, angle, IM_COL32(255, 252, 244, alpha));
+        const auto layer = i % 3;
+        const auto radius = layer == 0 ? 0.9f + star_hash(i, 3) * 0.8f
+                          : layer == 1 ? 1.8f + star_hash(i, 3) * 1.2f
+                                       : 2.9f + star_hash(i, 3) * 2.1f;
+        const auto speed = 2.4f + static_cast<float>(layer) * 2.2f + star_hash(i, 4) * 2.6f;
+        const auto x = std::fmod(star_hash(i, 1) * size.x + time * speed, size.x);
+        const auto y = 2.0f + star_hash(i, 2) * (size.y - 6.0f) +
+                       std::sin(time * 0.45f + star_hash(i, 5) * 6.2831853f) * 1.2f;
+        const auto twinkle = 0.60f + 0.40f * std::sin(time * 1.35f + star_hash(i, 6) * 6.2831853f);
+        // Fade at both edges so the wrap back to the left never pops.
+        const auto edge = std::clamp(std::min(x, size.x - x) / 16.0f, 0.0f, 1.0f);
+        const auto alpha = (layer == 0 ? 132.0f : layer == 1 ? 178.0f : 214.0f) * twinkle * edge;
+        if (alpha < 12.0f)
+            continue;
+        const auto center = origin + ImVec2{x, y};
+        if (radius > 2.6f)
+            draw.AddCircleFilled(center, radius * 0.62f, IM_COL32(226, 220, 255, static_cast<int>(alpha * 0.22f)), 16);
+        sparkle(draw, center, radius, IM_COL32(248, 245, 255, static_cast<int>(alpha)));
     }
     draw.PopClipRect();
 }
+
 } // namespace
 
 void menu_t::draw_astral(float display_width, float display_height)
@@ -180,9 +96,13 @@ void menu_t::draw_astral(float display_width, float display_height)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 3.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1, 1, 1, 1});
+    // The shell draws every child at a hand-computed position, so it must never scroll: a focus reveal or a one-pixel
+    // content overflow would slide the page out from under the chrome and then back again. Pages scroll in their own
+    // child, which owns a themed scrollbar.
     ImGui::Begin("##vesta_astral_menu", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoScrollWithMouse);
     const auto min = ImGui::GetWindowPos();
     const auto max = min + ImVec2{k_menu_width, k_menu_surface_height};
     g_menu_min = min;
@@ -210,7 +130,7 @@ void menu_t::draw_astral(float display_width, float display_height)
 
     static constexpr const char* labels[]{"Aimbot", "Triggerbot", "Visuals", "Walk Bot", "Automation", "Misc", "Configs"};
     static constexpr astral::icon_id icons[]{astral::icon_id::mouse, astral::icon_id::crosshair, astral::icon_id::eye,
-        astral::icon_id::person, astral::icon_id::lightning, astral::icon_id::gear, astral::icon_id::list};
+        astral::icon_id::person, astral::icon_id::lightning, astral::icon_id::gear, astral::icon_id::code};
     for (int i = 0; i < 7; ++i)
     {
         ImGui::PushID(i);
@@ -224,13 +144,29 @@ void menu_t::draw_astral(float display_width, float display_height)
         const auto hover = ImGui::IsItemHovered();
         auto* storage = ImGui::GetStateStorage();
         const auto id = ImGui::GetID("selected");
-        const auto target = m_page == i ? 1.0f : hover ? 0.65f : 0.3f;
+        const auto target = m_page == i ? 1.0f : hover ? 0.80f : 0.52f;
         const auto blend = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * 14.0f);
         const auto selected = storage->GetFloat(id, target) + (target - storage->GetFloat(id, target)) * blend;
         storage->SetFloat(id, selected);
-        astral::widgets::get().icons.draw(draw, icons[i], center, IM_COL32(255, 255, 255, static_cast<int>(255 * selected)));
-        if (m_page == i)
-            draw->AddLine(center + ImVec2{-10, 20}, center + ImVec2{10, 20}, IM_COL32_WHITE, 2.0f);
+        // Thin line glyphs sit directly on the starfield, and at the old resting alpha they dissolved into it. A
+        // one-pixel dark cast under the same mask re-establishes the silhouette without turning the bar into badges.
+        const auto& atlas = astral::widgets::get().icons;
+        const auto glyph = static_cast<int>(255.0f * selected);
+        atlas.draw(draw, icons[i], center + ImVec2{0.0f, 1.0f}, IM_COL32(0, 0, 0, glyph * 55 / 100));
+        atlas.draw(draw, icons[i], center, IM_COL32(255, 255, 255, glyph));
+        // The mark under the selected tab grows out of its own animation instead of snapping on, so changing pages reads
+        // as one motion with the content pop.
+        const auto active_id = ImGui::GetID("active");
+        const auto active_target = m_page == i ? 1.0f : 0.0f;
+        const auto active_held = storage->GetFloat(active_id, active_target);
+        const auto active = active_held + (active_target - active_held) * blend;
+        storage->SetFloat(active_id, active);
+        if (active > 0.01f)
+        {
+            const auto half = 10.0f * active;
+            draw->AddLine(center + ImVec2{-half, 20}, center + ImVec2{half, 20},
+                          IM_COL32(255, 255, 255, static_cast<int>(255.0f * active)), 2.0f);
+        }
         if (hover)
         {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -257,9 +193,17 @@ void menu_t::draw_astral(float display_width, float display_height)
             open_finder();
     }
 
+    const auto content_height = k_menu_surface_height - k_header_height - k_footer_height;
+    // Capped at one 60 Hz frame. A page switch is exactly when the first frame of a heavy page (Aimbot, Triggerbot) runs
+    // long, and letting that one frame advance a fifth of the animation made the pop jump on those pages while the light
+    // ones glided; the clock now advances by the same small step everywhere.
+    m_page_pop = std::min(1.0f, m_page_pop + std::min(io.DeltaTime, 1.0f / 60.0f) / 0.26f);
     ImGui::SetCursorPos({0, k_header_height});
-    ImGui::BeginChild("##astral_content", {k_menu_width, k_menu_surface_height - k_header_height - k_footer_height},
-                      ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild("##astral_content", {k_menu_width, content_height}, ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    auto* const page_window = ImGui::GetCurrentWindow();
+    auto* content_draw = ImGui::GetWindowDrawList();
+    const auto content_vtx_from = content_draw->VtxBuffer.Size;
     ImGui::PushID(m_page);
     control_index::begin_page(k_page_names[m_page], page_subtab(m_page, m_weapon_group, m_visual_group, m_misc_group));
     if (m_page == 4)
@@ -281,10 +225,54 @@ void menu_t::draw_astral(float display_width, float display_height)
     }
     control_index::end_page();
     ImGui::PopID();
+    // The result slot is drawn inside the page container: it is clipped to it, shares the shell's transform, and
+    // physically cannot be placed over the footer or outside the menu.
+    draw_finder(display_width, display_height);
     ImGui::EndChild();
 
-    // A jumped-to row reports itself on the frame after the page switches; if two frames pass without it, the control
-    // is not being drawn right now, and the footer says so rather than leaving the id armed.
+    // Page pop: the first frames after a switch are scaled and faded in place, with no layout work. Every page draws its
+    // cards into child windows, and each child owns its own draw list, so the page's list alone is not the page: the
+    // children have to be transformed too, or only the sub-tab strip (which the page draws itself) would animate. On a
+    // sub-tab switch the page's own list is deliberately left alone: that is what keeps the strip still while the
+    // content under it pops. The scale only grows toward 1 because the clip rect is not transformed.
+    if (m_page_pop < 1.0f)
+    {
+        const auto t = std::clamp(m_page_pop, 0.0f, 1.0f);
+        const auto eased = 1.0f - std::pow(1.0f - t, 5.0f);
+        const auto scale = 0.960f + 0.040f * eased;
+        const ImVec2 pivot{min.x + k_menu_width * 0.5f, min.y + k_header_height + content_height * 0.5f};
+        const auto fade_alpha = static_cast<unsigned int>(std::clamp(eased, 0.0f, 1.0f) * 255.0f + 0.5f);
+        std::vector<ImDrawList*> transformed{};
+        const auto pop_list = [&](ImDrawList* list, const int from) {
+            if (list == nullptr || std::find(transformed.begin(), transformed.end(), list) != transformed.end())
+                return;
+            transformed.push_back(list);
+            for (int vertex = from; vertex < list->VtxBuffer.Size; ++vertex)
+            {
+                auto& v = list->VtxBuffer[vertex];
+                v.pos.x = pivot.x + (v.pos.x - pivot.x) * scale;
+                v.pos.y = pivot.y + (v.pos.y - pivot.y) * scale;
+                const auto alpha = (v.col >> IM_COL32_A_SHIFT) & 0xFF;
+                v.col = (v.col & ~IM_COL32_A_MASK) | ((alpha * fade_alpha / 255u) << IM_COL32_A_SHIFT);
+            }
+        };
+        if (!m_pop_children_only)
+            pop_list(content_draw, content_vtx_from);
+        const auto pop_children = [&](auto&& self, const ImGuiWindow* window) -> void {
+            for (auto* child : window->DC.ChildWindows)
+            {
+                if (child == nullptr || (child->Flags & ImGuiWindowFlags_Popup) != 0)
+                    continue;
+                pop_list(child->DrawList, 0);
+                self(self, child);
+            }
+        };
+        pop_children(pop_children, page_window);
+    }
+
+    // A jumped-to row reports itself on the frame after the page switches. If it never draws (a control behind a closed
+    // popup, say) the armed id is dropped quietly: the jump already happened, so the footer never claims the control was
+    // missing. A search either lands on the thing or it does not exist -- never a false "not visible".
     if (m_reveal_frames >= 0)
     {
         if (!control_index::pending_focus())
@@ -293,8 +281,6 @@ void menu_t::draw_astral(float display_width, float display_height)
         {
             control_index::clear_focus();
             m_reveal_frames = -1;
-            m_notice_until = ImGui::GetTime() + 2.5;
-            m_notice_text = nullptr;
         }
     }
 
@@ -315,24 +301,11 @@ void menu_t::draw_astral(float display_width, float display_height)
     // that corner instead of a field floating in a popup over the menu.
     draw_finder_field();
 
-    if (ImGui::GetTime() < m_notice_until)
-    {
-        push_menu_font(render::fonts().menu_source_18);
-        ImGui::PushStyleColor(ImGuiCol_Text, packed(k_text_muted));
-        ImGui::SetCursorScreenPos({min.x + 14.0f, max.y - k_footer_height - 18.0f});
-        ImGui::TextUnformatted(render::localization::tr(m_notice_text ? m_notice_text : "Not visible right now"));
-        ImGui::PopStyleColor();
-        ImGui::PopFont();
-    }
-
     ImGui::SetCursorPos({0, 0});
     ImGui::Dummy({0, 0});
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(4);
 
-    // Drawn after the menu window closes so the finder owns its window: no clip rectangle from the menu and no
-    // scrolling inherited from it.
-    draw_finder(display_width, display_height);
 }
 } // namespace ui

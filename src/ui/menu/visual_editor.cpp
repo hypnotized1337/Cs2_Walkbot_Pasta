@@ -209,9 +209,10 @@ void draw_stage_frame(ImDrawList* draw, const ImVec2 stage_min, const ImVec2 sta
 {
 #if defined(VESTA_ASTRAL_MENU)
     const auto& palette = ui::astral::widgets::get().pal;
-    draw->AddRectFilled(stage_min, stage_max, packed(palette.popup_border), 4.0f);
-    draw->AddRectFilled(stage_min + ImVec2{1.0f, 1.0f}, stage_max - ImVec2{1.0f, 1.0f},
-                        packed(palette.panel), 3.0f);
+    // The reference stage is one flat plate with a single hairline around it, so the model and the player box are the
+    // only things with contrast; the old double inset read as a second card nested inside the editor.
+    draw->AddRectFilled(stage_min, stage_max, packed(palette.panel), 4.0f);
+    draw->AddRect(stage_min, stage_max, packed(palette.popup_border), 4.0f, 0, 1.0f);
 #else
     draw->AddRectFilled(stage_min, stage_max, packed(k_outline_dark), 4.0f);
     draw->AddRectFilled(stage_min + ImVec2{1.0f, 1.0f}, stage_max - ImVec2{1.0f, 1.0f}, packed(k_border), 3.0f);

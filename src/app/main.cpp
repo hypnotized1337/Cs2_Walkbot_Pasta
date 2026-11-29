@@ -188,6 +188,8 @@ int main(int argc, char** argv)
     const bool previous_crash = diagnostics::take_previous_crash();
     if (!diagnostics::install_crash_recorder())
         diagnostics::process_log().warning("[startup] crash recorder unavailable; a crash will leave no record");
+    // The SEH filter above never sees std::terminate or a Debug assertion: those are recorded by this one.
+    diagnostics::install_abort_recorder();
     diagnostics::emit(diagnostics::event::bootstrap_begin);
     if (previous_crash)
     {

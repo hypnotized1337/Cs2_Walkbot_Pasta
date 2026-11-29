@@ -1,6 +1,7 @@
 #include <stdafx.hpp>
 #include <ui/menu/control_index.hpp>
 #include <imgui_internal.h>
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 
@@ -50,13 +51,23 @@ struct state_t
     std::vector<entry> rows;
     std::unordered_map<ImGuiID, std::size_t> by_id;
 
-    std::string popup_owner;
-    ImGuiID popup_owner_id = 0;
+    // Open popup chain, outermost first. A nested popup used to overwrite the owner and clear it on the way out, which
+    // lost the outer popup for every row drawn after the inner one and made deep rows unreachable.
+    struct popup_owner_t
+    {
+        std::string label;
+        ImGuiID id{};
+    };
+    std::vector<popup_owner_t> popups;
     ImGuiID last_row_id = 0;
-    ImGuiID pending_popup = 0;
+    std::vector<ImGuiID> pending_popups;
 
     ImGuiID focus_id = 0;
-    ImGuiID ring_id = 0;
+    ImGuiID detail_id = 0;
+    // Two rings: the searched control and, when it lives inside a popup, the row that owns the popup. Both breathe on
+    // one clock so they read as a pair rather than as two unrelated flashes.
+    ImGuiID ring_primary = 0;
+    ImGuiID ring_secondary = 0;
     double ring_start = 0.0;
     std::string reveal_section;
 
@@ -70,6 +81,10 @@ state_t& state()
     return s;
 }
 
+// The ring runs this long from its first drawn frame. Shared with begin_page so a ring whose row stopped drawing (its
+// popup closed under it) still releases the index instead of keeping every row awake for the rest of the session.
+constexpr double k_ring_life = 3.2;
+
 std::string context_key(const state_t& s, const char* tag, std::string_view label)
 {
     auto key = std::string{"index|"};
@@ -82,9 +97,12 @@ std::string context_key(const state_t& s, const char* tag, std::string_view labe
         key += section;
         key += '|';
     }
+    for (const auto& popup : s.popups)
+    {
+        key += popup.label;
+        key += '|';
+    }
     key += tag;
-    key += '|';
-    key += s.popup_owner;
     key += '|';
     key += label;
     return key;
@@ -93,6 +111,19 @@ std::string context_key(const state_t& s, const char* tag, std::string_view labe
 ImGuiID make_id(const state_t& s, const char* tag, std::string_view label)
 {
     const auto key = context_key(s, tag, label);
+    return ImHashStr(key.c_str(), key.size(), 0);
+}
+
+// Section ids are keyed by page and subtab only. A wide card owns a title but the page's body pushes the section its
+// rows are filed under, so the card has to be able to resolve its own id before that push happens.
+ImGuiID make_section_id(const state_t& s, const std::string_view section)
+{
+    auto key = std::string{"index|"};
+    key += s.page;
+    key += '|';
+    key += s.subtab;
+    key += "|section|";
+    key += section;
     return ImHashStr(key.c_str(), key.size(), 0);
 }
 
@@ -111,9 +142,15 @@ entry& append(state_t& s, const ImGuiID id, std::string_view label, const level 
     item.page = s.page;
     item.subtab = s.subtab;
     item.section = s.sections.empty() ? std::string{} : s.sections.back();
+    item.sections = s.sections;
     item.label = std::string{label};
-    item.owner = s.popup_owner;
-    item.owner_id = s.popup_owner_id;
+    item.owner = s.popups.empty() ? std::string{} : s.popups.back().label;
+    item.owner_id = s.popups.empty() ? ImGuiID{0} : s.popups.back().id;
+    for (const auto& popup : s.popups)
+    {
+        item.owners.push_back(popup.label);
+        item.owner_ids.push_back(popup.id);
+    }
     item.kind = kind;
     item.from = s.probe_depth ? source::probe : source::live;
     item.locked = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
@@ -125,7 +162,11 @@ entry& append(state_t& s, const ImGuiID id, std::string_view label, const level 
 [[nodiscard]] bool wanted()
 {
     const auto& s = state();
-    return s.recording || s.probe_depth > 0 || s.focus_id != 0;
+    // A lit ring keeps the index awake too. Rows only get an id back while something is watching, and the jump clears
+    // the pending id on the frame the row takes it -- with just the pending id here, every row reported 0 from the next
+    // frame on and the highlight could never be drawn past the frame it started on.
+    return s.recording || s.probe_depth > 0 || s.focus_id != 0 || s.detail_id != 0 || s.ring_primary != 0 ||
+           s.ring_secondary != 0;
 }
 } // namespace
 
@@ -135,11 +176,19 @@ void begin_page(const std::string_view page, const std::string_view subtab)
     s.page.assign(page);
     s.subtab.assign(subtab);
     s.sections.clear();
-    s.popup_owner.clear();
-    s.popup_owner_id = 0;
+    s.popups.clear();
     // A reveal lasts exactly the frame its row is drawn in; the page opens with it cleared so the next frame cannot
     // scroll again under the player's own scrolling.
     s.reveal_section.clear();
+    // An armed id that has not drawn yet keeps ring_start at zero (the clock starts at the first row that takes it), so
+    // only a ring that started and then stopped drawing is expired here.
+    if ((s.ring_primary != 0 || s.ring_secondary != 0) && s.ring_start != 0.0 &&
+        ImGui::GetTime() - s.ring_start > k_ring_life)
+    {
+        s.ring_primary = 0;
+        s.ring_secondary = 0;
+        s.ring_start = 0.0;
+    }
     if (!wanted())
         return;
     append(s, make_id(s, "page", page), page, level::page);
@@ -161,8 +210,7 @@ void end_page()
     s.page.clear();
     s.subtab.clear();
     s.sections.clear();
-    s.popup_owner.clear();
-    s.popup_owner_id = 0;
+    s.popups.clear();
 }
 
 void push_section(const std::string_view section)
@@ -172,7 +220,7 @@ void push_section(const std::string_view section)
         return;
     s.sections.emplace_back(section);
     if (wanted())
-        append(s, make_id(s, "section", section), section, level::section);
+        append(s, make_section_id(s, section), section, level::section);
 }
 
 void pop_section()
@@ -201,19 +249,16 @@ popup_scope::popup_scope(const char* owner)
     auto& s = state();
     if (owner == nullptr || owner[0] == '\0')
         return;
-    const auto owner_id = s.last_row_id;
-    s.popup_owner.assign(owner);
-    s.popup_owner_id = owner_id;
+    s.popups.push_back({std::string{owner}, s.last_row_id});
     pushed_ = true;
 }
 
 popup_scope::~popup_scope()
 {
-    if (!pushed_)
-        return;
     auto& s = state();
-    s.popup_owner.clear();
-    s.popup_owner_id = 0;
+    if (!pushed_ || s.popups.empty())
+        return;
+    s.popups.pop_back();
 }
 
 ImGuiID record_row(const char* label, std::span<const std::string_view> popups)
@@ -222,7 +267,7 @@ ImGuiID record_row(const char* label, std::span<const std::string_view> popups)
     // Rows that own a popup panel are ordinary visible rows and stay indexed. Content inside the popup itself is drawn
     // inside a popup window: it is indexed too, but only through popup_scope, which is what tells the finder whose
     // popup to open on the jump.
-    if (s.popup_owner.empty())
+    if (s.popups.empty())
     {
         for (auto* window = GImGui->CurrentWindow; window != nullptr; window = window->ParentWindow)
         {
@@ -264,15 +309,19 @@ ImGuiID register_dynamic(const char* label)
 
 void request_popup(const ImGuiID owner_id)
 {
-    state().pending_popup = owner_id;
+    auto& pending = state().pending_popups;
+    if (owner_id == 0 || std::find(pending.begin(), pending.end(), owner_id) != pending.end())
+        return;
+    pending.push_back(owner_id);
 }
 
 bool popup_requested()
 {
     auto& s = state();
-    if (s.pending_popup == 0 || s.pending_popup != s.last_row_id)
+    const auto it = std::find(s.pending_popups.begin(), s.pending_popups.end(), s.last_row_id);
+    if (it == s.pending_popups.end())
         return false;
-    s.pending_popup = 0;
+    s.pending_popups.erase(it);
     return true;
 }
 
@@ -309,17 +358,44 @@ bool probing()
 
 void focus(const ImGuiID id)
 {
-    state().focus_id = id;
+    auto& s = state();
+    s.focus_id = id;
+    s.detail_id = 0;
+    // A fresh jump replaces whatever is breathing from the previous one.
+    s.ring_primary = 0;
+    s.ring_secondary = 0;
+    s.ring_start = 0.0;
+}
+
+void focus_detail(const ImGuiID id)
+{
+    state().detail_id = id;
 }
 
 bool consume_focus(const ImGuiID id)
 {
     auto& s = state();
-    if (s.focus_id == 0 || s.focus_id != id)
+    if (id == 0)
         return false;
-    s.focus_id = 0;
-    s.ring_id = id;
-    s.ring_start = ImGui::GetTime();
+    bool matched = false;
+    if (s.focus_id == id)
+    {
+        s.focus_id = 0;
+        s.ring_primary = id;
+        matched = true;
+    }
+    if (s.detail_id == id)
+    {
+        s.detail_id = 0;
+        if (!matched)
+            s.ring_secondary = id;
+        matched = true;
+    }
+    if (!matched)
+        return false;
+    // The breath starts at the first row that draws, not at the jump: both rings then share one clock even when the
+    // popup's content is submitted a frame later than its owner.
+    s.ring_start = 0.0;
     const auto it = s.by_id.find(id);
     s.reveal_section = it == s.by_id.end() ? std::string{} : s.rows[it->second].section;
     return true;
@@ -327,35 +403,81 @@ bool consume_focus(const ImGuiID id)
 
 bool pending_focus()
 {
-    return state().focus_id != 0;
+    const auto& s = state();
+    return s.focus_id != 0 || s.detail_id != 0;
 }
 
 void clear_focus()
 {
     state().focus_id = 0;
-    state().pending_popup = 0;
+    state().detail_id = 0;
+    state().pending_popups.clear();
+}
+
+void clear_reveal()
+{
+    auto& s = state();
+    clear_focus();
+    s.ring_primary = 0;
+    s.ring_secondary = 0;
+    s.ring_start = 0.0;
+}
+
+float reveal_ring(const ImGuiID id)
+{
+    auto& s = state();
+    if (id == 0)
+        return 0.0f;
+    if (s.focus_id == id || s.detail_id == id)
+        static_cast<void>(consume_focus(id));
+    return ring_alpha(id);
+}
+
+float reveal_dynamic(const char* label)
+{
+    auto& s = state();
+    if (label == nullptr || label[0] == '\0' || s.page.empty())
+        return 0.0f;
+    // This runs for every action button on the configs page on every frame. With no focus and no ring there is nothing
+    // this id could match, so the hash key is only built once something is actually armed.
+    if (s.focus_id == 0 && s.detail_id == 0 && s.ring_primary == 0 && s.ring_secondary == 0)
+        return 0.0f;
+    return reveal_ring(make_id(s, "dyn", label));
 }
 
 float ring_alpha(const ImGuiID id)
 {
     auto& s = state();
-    if (s.ring_id == 0 || s.ring_id != id)
+    if (id == 0 || (id != s.ring_primary && id != s.ring_secondary))
         return 0.0f;
+    if (s.ring_start == 0.0)
+        s.ring_start = ImGui::GetTime();
     const auto elapsed = static_cast<float>(ImGui::GetTime() - s.ring_start);
-    // One smooth pulse rather than three: eased in over 150 ms, held while the eye lands, faded out by 1.3 s. The
-    // old cosine beat read as a flicker on a 144 Hz overlay and left the row twitching under the cursor.
-    constexpr float k_in = 0.15f;
-    constexpr float k_hold = 0.85f;
-    constexpr float k_life = 1.3f;
+    // The control the finder picked breathes in the accent for a few seconds after its page appears: a smooth rise, a
+    // short hold at full strength, a smooth fall, then fully dark before the next breath. Slower and softer at the edges
+    // than the strobe this replaced, but still on and off -- the row has to read as "this one" on a page the player has
+    // never seen, and a single fade was easy to miss. After the run nothing is drawn and the ring releases the index.
+    constexpr float k_rise = 0.18f;
+    constexpr float k_hold = 0.12f;
+    constexpr float k_fall = 0.18f;
+    constexpr float k_period = 0.72f; // rise, hold, fall, then 0.24 s dark
+    constexpr float k_life = static_cast<float>(k_ring_life);
     if (elapsed > k_life)
     {
-        s.ring_id = 0;
+        s.ring_primary = 0;
+        s.ring_secondary = 0;
+        s.ring_start = 0.0;
         return 0.0f;
     }
+    const auto phase = std::fmod(elapsed, k_period);
+    if (phase >= k_rise + k_hold + k_fall)
+        return 0.0f;
     const auto smooth = [](const float t) { return t * t * (3.0f - 2.0f * t); };
-    const auto rise = smooth(std::clamp(elapsed / k_in, 0.0f, 1.0f));
-    const auto fall = smooth(std::clamp((k_life - elapsed) / (k_life - k_hold), 0.0f, 1.0f));
-    return std::min(rise, fall);
+    if (phase < k_rise)
+        return smooth(phase / k_rise);
+    if (phase < k_rise + k_hold)
+        return 1.0f;
+    return smooth((k_rise + k_hold + k_fall - phase) / k_fall);
 }
 
 std::string_view focus_section()
@@ -368,7 +490,7 @@ ImGuiID section_id(const char* section)
     auto& s = state();
     if (section == nullptr || section[0] == '\0' || s.page.empty())
         return 0;
-    return make_id(s, "section", section);
+    return make_section_id(s, section);
 }
 
 std::string_view alias(const std::string_view label)

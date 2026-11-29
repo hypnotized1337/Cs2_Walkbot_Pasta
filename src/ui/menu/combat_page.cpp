@@ -18,7 +18,7 @@ void menu_t::begin_combat_page(bool triggerbot)
         if (tab_button(groups[i], m_weapon_group == i - 1) && m_weapon_group != i - 1)
         {
             m_weapon_group = i - 1;
-            reset_content_animation();
+            reset_subtab_animation();
         }
     }
 
