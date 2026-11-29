@@ -5,11 +5,27 @@
 #include <string_view>
 #include <vector>
 
-// The menu's own list of the rows it can draw. Rows record themselves as they are submitted, and a probe pass records
-// the pages that have not been visited, so nothing here is written out by hand and a renamed row cannot leave a stale
-// entry behind. Every row that is visible on the page while it draws is indexed, including greyed-out ones.
+// The menu's own list of the rows it can draw. Rows record themselves as they are submitted, a probe pass records the
+// pages that have not been visited, and pages that draw without the shared helpers register their own controls next to
+// the draw code. Nothing here is written out by hand, so a renamed row cannot leave a stale entry behind. Every row
+// that is visible on the page while it draws is indexed, including greyed-out ones.
 namespace ui::control_index
 {
+enum class level : unsigned char
+{
+    page,    // the tab itself
+    subtab,  // a tab inside a page
+    section, // a card or panel title
+    control, // a row the shared helpers or a page registered
+    dynamic, // runtime content: script names, config files; jumps to the page only
+};
+
+enum class source : unsigned char
+{
+    live,  // recorded by the page that is on screen
+    probe, // recorded by the hidden pass
+};
+
 struct entry
 {
     ImGuiID id{};
@@ -17,8 +33,13 @@ struct entry
     std::string subtab;
     std::string section;
     std::string label;
+    // Owning row of a control drawn inside that row's popup, empty otherwise.
+    std::string owner;
+    ImGuiID owner_id{};
     // Recorded while a disabled scope is open (Walk Bot off, no config folder): the finder still lists the row, marked.
     bool locked{};
+    level kind{level::control};
+    source from{source::live};
 };
 
 // Context, opened by the menu shell (page, subtab) and the card/panel helpers (section) around the rows they draw.
@@ -40,8 +61,36 @@ private:
 };
 
 // Called from begin_row for every row; returns the row's stable id, or 0 when nothing is watching. `popups` is the open
-// settings-popup chain; rows inside one are skipped, because opening a popup is not something the finder can do.
+// settings-popup chain; rows drawn inside a popup are skipped there and recorded through popup_scope instead.
 ImGuiID record_row(const char* label, std::span<const std::string_view> popups);
+
+// For pages and widgets that draw without the shared row helpers: call this next to the draw code with the label the
+// control shows. The entry takes the page, subtab and section that are current at that moment.
+ImGuiID register_entry(const char* label);
+// Runtime content (a loaded script, a named config): a page-level hit that jumps to the page and nothing else.
+ImGuiID register_dynamic(const char* label);
+
+// Content of the popup that belongs to `owner`: rows drawn inside the scope are indexed with the owning row, so the
+// finder can jump to the page, open the popup and highlight the row that owns it.
+class popup_scope
+{
+public:
+    explicit popup_scope(const char* owner);
+    ~popup_scope();
+    popup_scope(const popup_scope&) = delete;
+    popup_scope& operator=(const popup_scope&) = delete;
+
+private:
+    bool pushed_ = false;
+};
+
+// Armed by a jump into popup content; the owning helper opens its popup once, then the request is gone. The owner is
+// the row id the helper has just recorded.
+void request_popup(ImGuiID owner_id);
+[[nodiscard]] bool popup_requested();
+
+// The id a section entry uses, so the card that draws it can take the jump and scroll itself into view.
+[[nodiscard]] ImGuiID section_id(const char* section);
 
 [[nodiscard]] std::span<const entry> entries();
 

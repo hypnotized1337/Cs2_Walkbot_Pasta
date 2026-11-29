@@ -7,6 +7,11 @@
 #include <atomic>
 #include <string_view>
 
+namespace ui::control_index
+{
+struct entry;
+}
+
 namespace ui
 {
 class menu_t
@@ -52,7 +57,7 @@ private:
     void index_pages();
     void draw_finder(float display_width, float display_height);
     void open_finder();
-    void jump_to(const ImGuiID id, const std::string_view page, const std::string_view subtab);
+    void jump_to(const control_index::entry& item);
 
     std::atomic<bool> m_open{};
     bool m_menu_hotkey_was_down{};

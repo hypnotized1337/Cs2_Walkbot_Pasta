@@ -849,15 +849,18 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
     ImGui::BeginChild(id, {g_cards_width, card_height - header_height}, ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    auto card_entry_id = ImGuiID{0};
     {
         const control_index::section_scope section{title};
+        card_entry_id = control_index::section_id(title);
         callback();
     }
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
     g_cards_y[column] += card_height + 12.0f;
-    // The card body has no scroll range of its own, so a revealed row scrolls the page to the card instead.
-    if (control_index::focus_section() == title)
+    // The card body has no scroll range of its own, so a revealed row scrolls the page to the card instead, and a jump
+    // at the card title scrolls to the card itself.
+    if (control_index::focus_section() == title || control_index::consume_focus(card_entry_id))
         ImGui::SetScrollHereY(0.5f);
 #else
 
@@ -902,8 +905,10 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
                         packed(k_line), 1.0f);
     ImGui::Dummy({0.0f, title_size});
     ImGui::Dummy({0.0f, 3.0f});
+    auto card_entry_id = ImGuiID{0};
     {
         const control_index::section_scope section{title};
+        card_entry_id = control_index::section_id(title);
         callback();
     }
 
@@ -912,7 +917,7 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     ImGui::PopStyleColor(2);
     g_cards_y[column] += card_height + 14.0f;
     // Same rule for the legacy shell: the card body cannot scroll, so the page scrolls to the card.
-    if (control_index::focus_section() == title)
+    if (control_index::focus_section() == title || control_index::consume_focus(card_entry_id))
         ImGui::SetScrollHereY(0.5f);
 #endif
 }
