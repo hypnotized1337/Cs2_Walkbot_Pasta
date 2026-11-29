@@ -33,7 +33,6 @@ public:
         // and its animation starts from collapsed the next time the menu opens.
         m_finder_query[0] = '\0';
         m_finder_field_anim = 0.0f;
-        m_finder_anim = 0.0f;
     }
     [[nodiscard]] bool is_open() const noexcept
     {
@@ -66,8 +65,6 @@ private:
     void draw_finder(float display_width, float display_height);
     void open_finder();
     void close_finder();
-    // Ctrl+Shift+F: writes every indexed row to finder_index.txt in the log folder, for reading the index from outside.
-    void dump_index() const;
     void jump_to(const control_index::entry& item);
 
     std::atomic<bool> m_open{};
@@ -86,12 +83,8 @@ private:
     // The tab the background index pass is on; it walks one tab per frame while the menu is open.
     int m_index_probe_page{};
     int m_index_probe_subtab{};
-    // The finder's open animation, 0 just opened to 1 settled, in seconds of smoothed time.
-    float m_finder_anim{};
-    // The footer field's own open amount, 0 collapsed to 1 settled; the list above it rides the same state.
+    // The footer field's open amount, 0 collapsed to 1 settled; the plate widens out of the glyph on it.
     float m_finder_field_anim{};
-    // Height the list had on its last open frame, kept for the fade-out so closing does not resize the panel.
-    float m_finder_height{};
     // Where the field and its glyph were drawn this frame: the list hangs from the one, and a click can be told from
     // the other without asking ImGui, since both live in the menu window and not in a window of their own.
     ImVec2 m_finder_field_min{};
