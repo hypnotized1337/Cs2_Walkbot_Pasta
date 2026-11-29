@@ -21,6 +21,7 @@ public:
     {
         m_open.store(false, std::memory_order_release);
         m_index_warmed = false;
+        m_finder_open = false;
     }
     [[nodiscard]] bool is_open() const noexcept
     {
@@ -50,6 +51,7 @@ private:
     void reset_content_animation();
     void index_pages();
     void draw_finder(float display_width, float display_height);
+    void open_finder();
     void jump_to(const ImGuiID id, const std::string_view page, const std::string_view subtab);
 
     std::atomic<bool> m_open{};
@@ -66,6 +68,10 @@ private:
     int m_misc_group{};
     bool m_index_warmed{};
     bool m_finder_open{};
+    // Frames spent waiting for a jumped-to row to draw; negative when no jump is pending. The footer notice shows for
+    // a moment when the row never came.
+    int m_reveal_frames{-1};
+    double m_notice_until{};
     bool m_finder_focus_pending{};
     char m_finder_query[64]{};
     int m_finder_selection{};

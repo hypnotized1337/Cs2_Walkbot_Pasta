@@ -80,6 +80,9 @@ void menu_t::poll_hotkey()
         {
             m_open.store(false, std::memory_order_release);
             m_index_warmed = false;
+            m_finder_open = false;
+            // A finder left open when the menu closes must not keep the index recording every frame.
+            control_index::set_recording(false);
             m_open_pending = false;
         }
         else

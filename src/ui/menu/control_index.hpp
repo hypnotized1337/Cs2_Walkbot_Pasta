@@ -17,6 +17,8 @@ struct entry
     std::string subtab;
     std::string section;
     std::string label;
+    // Recorded while a disabled scope is open (Walk Bot off, no config folder): the finder still lists the row, marked.
+    bool locked{};
 };
 
 // Context, opened by the menu shell (page, subtab) and the card/panel helpers (section) around the rows they draw.
@@ -61,7 +63,13 @@ public:
 // Jump: the finder arms one id; the page that owns it scrolls it into view once, then a short pulse marks it.
 void focus(ImGuiID id);
 [[nodiscard]] bool consume_focus(ImGuiID id);
+[[nodiscard]] bool pending_focus();
+void clear_focus();
 [[nodiscard]] float ring_alpha(ImGuiID id);
+
+// Section of the row being revealed right now, for one frame: a card whose title matches scrolls itself into view, so
+// a row near a card's bottom is not left outside the page's visible area.
+[[nodiscard]] std::string_view focus_section();
 
 // Extra search words for a label, in one place. Labels that already read well carry none.
 [[nodiscard]] std::string_view alias(std::string_view label);

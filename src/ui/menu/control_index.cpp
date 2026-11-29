@@ -19,6 +19,7 @@ struct state_t
     ImGuiID focus_id = 0;
     ImGuiID ring_id = 0;
     double ring_start = 0.0;
+    std::string reveal_section;
 };
 
 [[nodiscard]] state_t& state()
@@ -98,6 +99,9 @@ void begin_page(const std::string_view page, const std::string_view subtab)
     s.page.assign(page);
     s.subtab.assign(subtab);
     s.sections.clear();
+    // A reveal lasts exactly the frame its row is drawn in; the page opens with it cleared so the next frame cannot
+    // scroll again under the player's own scrolling.
+    s.reveal_section.clear();
 }
 
 void set_subtab(const std::string_view subtab)
@@ -157,7 +161,11 @@ ImGuiID record_row(const char* label, std::span<const std::string_view> popups)
     const auto [item, inserted] = s.by_id.try_emplace(id, s.rows.size());
     if (!inserted)
         return id;
-    s.rows.push_back(entry{id, s.page, s.subtab, s.sections.empty() ? std::string{} : s.sections.back(), label});
+    // BeginDisabled() dims through style.Alpha and these controls paint their own colors, so the item flag is what
+    // tells a locked row apart from a normal one.
+    const auto locked = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    s.rows.push_back(
+        entry{id, s.page, s.subtab, s.sections.empty() ? std::string{} : s.sections.back(), label, locked});
     item->second = s.rows.size() - 1;
     return id;
 }
@@ -207,7 +215,19 @@ bool consume_focus(const ImGuiID id)
     s.focus_id = 0;
     s.ring_id = id;
     s.ring_start = ImGui::GetTime();
+    const auto it = s.by_id.find(id);
+    s.reveal_section = it == s.by_id.end() ? std::string{} : s.rows[it->second].section;
     return true;
+}
+
+bool pending_focus()
+{
+    return state().focus_id != 0;
+}
+
+void clear_focus()
+{
+    state().focus_id = 0;
 }
 
 float ring_alpha(const ImGuiID id)
@@ -233,5 +253,10 @@ std::string_view alias(const std::string_view label)
         if (label == item.label)
             return item.extra;
     return {};
+}
+
+std::string_view focus_section()
+{
+    return state().reveal_section;
 }
 } // namespace ui::control_index
