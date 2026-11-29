@@ -464,6 +464,9 @@ struct row_tip_state_t
 // 800 ms sits in the middle of the 700-1000 ms band the Walk Bot tooltips were specified with.
 constexpr auto k_row_tip_delay = 0.8f;
 
+// Control-index id per open row, so end_row can scroll and ring the row the finder jumped to.
+std::vector<ImGuiID> g_row_ids{};
+
 void show_row_tip(const row_tip_row_t& tip)
 {
     auto& tips = row_tips();
@@ -574,6 +577,7 @@ void begin_row(const char* label, float control_width)
     const auto row_top = ImGui::GetCursorScreenPos().y;
     g_row_start_y_stack.push_back(y);
     push_row_tip(label, row_top);
+    g_row_ids.push_back(control_index::record_row(label, row_tips().panels));
     ImGui::SetCursorPosY(y + 5.0f);
     const auto* translated = render::localization::tr(label);
     const auto text_min = ImGui::GetCursorScreenPos();
@@ -610,6 +614,25 @@ void end_row()
     const auto registered_height = std::max(0.0f, k_row_height - ImGui::GetStyle().ItemSpacing.y);
     ImGui::Dummy({0.0f, registered_height});
     ImGui::PopID();
+    const auto row_id = g_row_ids.empty() ? 0 : g_row_ids.back();
+    if (!g_row_ids.empty())
+        g_row_ids.pop_back();
+    if (row_id != 0)
+    {
+        if (control_index::consume_focus(row_id))
+            ImGui::SetScrollHereY(0.5f);
+        const auto ring = control_index::ring_alpha(row_id);
+        if (ring > 0.01f)
+        {
+            const auto* row_window = ImGui::GetCurrentWindow();
+            const auto min = ImVec2{ImGui::GetItemRectMin().x - 6.0f, ImGui::GetItemRectMin().y - 2.0f};
+            const auto max = ImVec2{row_window->Pos.x + ImGui::GetWindowContentRegionMax().x + 6.0f,
+                                    ImGui::GetItemRectMax().y + 2.0f};
+            auto tint = k_accent;
+            tint.w = 0.85f * ring;
+            row_window->DrawList->AddRect(min, max, packed(tint), 4.0f, 0, 1.5f);
+        }
+    }
     // Shown after the control so the Astral tooltip replaces any debug-path one drawn during the row rather than
     // stacking a second frame on top of it.
     auto& tips = row_tips();
@@ -826,7 +849,10 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
     ImGui::BeginChild(id, {g_cards_width, card_height - header_height}, ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
-    callback();
+    {
+        const control_index::section_scope section{title};
+        callback();
+    }
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
     g_cards_y[column] += card_height + 12.0f;
@@ -873,7 +899,10 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
                         packed(k_line), 1.0f);
     ImGui::Dummy({0.0f, title_size});
     ImGui::Dummy({0.0f, 3.0f});
-    callback();
+    {
+        const control_index::section_scope section{title};
+        callback();
+    }
 
     ImGui::EndChild();
     ImGui::PopStyleVar(3);

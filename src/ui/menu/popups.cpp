@@ -437,6 +437,12 @@ void settings_popup(ImVec2 anchor_min, ImVec2 anchor_max, int rows, callback_ref
 
 void settings_popup_row(const char* label, int rows, callback_ref callback)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     constexpr auto options_width = 20.0f;
     begin_row(label, options_width);
     ImGui::InvisibleButton("##settings_options", {options_width, 24.0f});
@@ -474,6 +480,12 @@ void settings_popup_row(const char* label, int rows, callback_ref callback)
 
 void toggle_popup_row(const char* label, bool& value, int rows, callback_ref callback)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
     constexpr auto options_width = 20.0f;
     constexpr auto spacing = 6.0f;
     constexpr auto switch_width = 20.0f;

@@ -79,6 +79,7 @@ void menu_t::poll_hotkey()
         if (m_open.load(std::memory_order_relaxed))
         {
             m_open.store(false, std::memory_order_release);
+            m_index_warmed = false;
             m_open_pending = false;
         }
         else
@@ -281,14 +282,64 @@ void menu_t::draw_top_bar()
     }
 }
 
+void menu_t::index_pages()
+{
+    // The pages are drawn here from a child parked far outside the menu so their rows record themselves without
+    // anything reaching the screen. Every row helper stops at its own label under the probe scope, so this pass cannot
+    // read or write a setting, play an animation, open a popup, send input or change the tab. Popup rows stay out: the
+    // finder cannot open a popup. It runs once per menu open; a closed menu costs nothing.
+    const auto saved_cursor = ImGui::GetCursorScreenPos();
+    [[maybe_unused]] const control_index::probe_scope probe{};
+    ImGui::SetCursorScreenPos({-100000.0f, -100000.0f});
+    ImGui::BeginChild("##control_index_probe", {772.0f, 900.0f}, ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollbar |
+                          ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    for (int page = 0; page < k_page_count; ++page)
+    {
+        ImGui::PushID(4096 + page);
+        control_index::begin_page(k_page_names[page],
+                                  page <= 1 && m_weapon_group >= 0 ? k_weapon_groups[m_weapon_group + 1] : "");
+#if defined(VESTA_ASTRAL_MENU)
+        if (page == 4)
+            draw_astral_automation();
+        else
+#endif
+        {
+            push_menu_font(render::fonts().menu_source_18);
+            switch (page)
+            {
+            case 0: draw_aimbot(); break;
+            case 1: draw_triggerbot(); break;
+            case 2: draw_visuals(); break;
+            case 3: draw_walk_bot(); break;
+            case 4: draw_automation(); break;
+            case 5: draw_misc(); break;
+            default: draw_configs(); break;
+            }
+            ImGui::PopFont();
+        }
+        control_index::end_page();
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::SetCursorScreenPos(saved_cursor);
+}
+
 void menu_t::draw_content()
 {
+    if (!m_index_warmed)
+    {
+        m_index_warmed = true;
+        index_pages();
+    }
     ImGui::SetCursorPos({0.0f, 32.0f});
     ImGui::BeginChild("##content", {k_menu_width, k_menu_height - 32.0f}, false, ImGuiWindowFlags_NoScrollbar);
     m_content_animation = std::min(1.0f, m_content_animation + ImGui::GetIO().DeltaTime / 0.14f);
     const auto t = 1.0f - std::pow(1.0f - m_content_animation, 3.0f);
     ImGui::SetCursorPosY((1.0f - t) * 4.0f);
 
+    control_index::begin_page(k_page_names[m_page],
+                              m_page <= 1 && m_weapon_group >= 0 ? k_weapon_groups[m_weapon_group + 1] : "");
     if (m_page == 0)
         draw_aimbot();
     else if (m_page == 1)
@@ -303,6 +354,7 @@ void menu_t::draw_content()
         draw_misc();
     else
         draw_configs();
+    control_index::end_page();
 
     ImGui::EndChild();
 }

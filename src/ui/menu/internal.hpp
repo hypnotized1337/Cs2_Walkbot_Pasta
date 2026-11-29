@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <span>
 #include <string_view>
+#include <ui/menu/control_index.hpp>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -244,6 +245,13 @@ inline bool g_listening_armed{};
 inline std::vector<float> g_row_start_y_stack{};
 
 inline constexpr auto k_row_height = 32.0f;
+
+// Page and subtab names in one place: both menu shells, the page code and the control index read them from here, so a
+// renamed tab cannot leave the finder pointing somewhere stale.
+inline constexpr const char* k_page_names[]{"Aimbot", "Triggerbot", "Visuals", "Walk Bot", "Automation", "Misc", "Configs"};
+inline constexpr int k_page_count = static_cast<int>(sizeof(k_page_names) / sizeof(k_page_names[0]));
+inline constexpr const char* k_weapon_groups[]{"Global", "Pistol", "SMG", "Rifle", "Shotgun", "Sniper", "Heavy"};
+inline constexpr int k_weapon_group_count = static_cast<int>(sizeof(k_weapon_groups) / sizeof(k_weapon_groups[0]));
 
 inline ImVec2 g_menu_min{};
 
@@ -537,6 +545,12 @@ template<typename value_t>
 void slider_row_impl(const char* label, value_t& value, value_t minimum, value_t maximum, const char* suffix,
                      value_t step)
 {
+    if (control_index::probing())
+    {
+        begin_row(label, 0.0f);
+        end_row();
+        return;
+    }
 #if defined(VESTA_ASTRAL_MENU)
     const auto control_width = ImGui::GetContentRegionAvail().x;
 #else

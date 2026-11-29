@@ -240,10 +240,17 @@ void menu_t::draw_astral(float display_width, float display_height)
     }
     ImGui::PopFont();
 
+    if (!m_index_warmed)
+    {
+        m_index_warmed = true;
+        index_pages();
+    }
     ImGui::SetCursorPos({0, k_header_height});
     ImGui::BeginChild("##astral_content", {k_menu_width, k_menu_surface_height - k_header_height - k_footer_height},
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PushID(m_page);
+    control_index::begin_page(k_page_names[m_page],
+                              m_page <= 1 && m_weapon_group >= 0 ? k_weapon_groups[m_weapon_group + 1] : "");
     if (m_page == 4)
         draw_astral_automation();
     else
@@ -261,6 +268,7 @@ void menu_t::draw_astral(float display_width, float display_height)
         }
         ImGui::PopFont();
     }
+    control_index::end_page();
     ImGui::PopID();
     ImGui::EndChild();
 
