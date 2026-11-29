@@ -55,9 +55,9 @@ then the ones around it, then the bare label.
 | Recorded Routes | Folder | Opens the folder the recorded routes are stored in. |
 | (card row) | Auto Crouch | Holds the game's duck bind while the aimbot is on a living target; lifts it when that target dies or breaks the sight line. |
 | (card row) | Auto Scope | Scopes sniper rifles while the bot's own aim fights; after a kill it leaves the scope and draws the primary for the next target. |
-| (card row) | Auto Bonus Weapon | Taps the pickup key on an interval so a dropped weapon on the ground is taken without a key press of your own. |
+| (card row) | Auto Bonus Weapon | Taps the pickup key on a timer to grab bonus weapons. Pauses while Auto Knife, Auto Health Shot or Auto Weapon Switch is acting, and won't re-pick an empty bonus weapon. |
 | Auto Bonus Weapon | Pickup Key | The game bind that picks a weapon up. |
-| Auto Bonus Weapon | Interval | How often the pickup key is tapped while a bonus weapon is waiting. |
+| Auto Bonus Weapon | Interval | How often the pickup key is tapped, in milliseconds. |
 | (card row) | Auto Knife | Finishes an enemy inside knife range with slot 3 and a secondary attack instead of the gun. |
 | Auto Knife | Distance | The range in game units that counts as knife range. |
 | Auto Knife | Respawn Grace (ms) | A respawned enemy cannot be knifed until this much time has passed since its spawn. |
@@ -69,7 +69,7 @@ then the ones around it, then the bare label.
 | Auto Health Shot | No Enemy Within | Never starts a use while a living enemy is this close. 0 turns the check off. |
 | Auto Health Shot | Use Bind | The game bind that draws the health shot (X by default). |
 | Auto Health Shot | Show Debug | Draws the Auto Health Shot state on screen. |
-| (card row) | Auto Weapon Switch | When the firearm in hand runs dry, switches to the other firearm slot for a moment and back. |
+| (card row) | Auto Weapon Switch | Swaps to a loaded weapon when the one in hand is empty, then swaps back after the switch-back time — held back while a fight is on. |
 | Auto Weapon Switch | Switch Delay | Waits this long after the weapon runs dry before switching. |
 | Auto Weapon Switch | Switch Back | Switches back after this long. 0 never switches back. |
 | Auto Weapon Switch | Primary Slot | The key that selects the primary firearm, sent to the game. |
