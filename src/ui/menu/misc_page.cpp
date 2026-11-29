@@ -384,7 +384,7 @@ void menu_t::draw_misc()
 {
     static constexpr void (*tab_pages[])(){draw_general_tab, draw_overlay_tab, draw_movement_tab, draw_grenades_tab,
                                            draw_lua_tab};
-    static constexpr const char* tabs[]{"General", "Overlay", "Movement", "Grenades", "Lua API"};
+    static constexpr auto& tabs = k_misc_groups;
     static_assert(std::size(tabs) == std::size(tab_pages));
     ImGui::SetCursorPos({14.0f, 8.0f});
     for (int i = 0; i < static_cast<int>(std::size(tabs)); ++i)

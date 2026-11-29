@@ -289,9 +289,33 @@ void menu_t::index_pages()
 {
     // The pages are drawn here from a child parked far outside the menu so their rows record themselves without
     // anything reaching the screen. Every row helper stops at its own label under the probe scope, so this pass cannot
-    // read or write a setting, play an animation, open a popup, send input or change the tab. Popup rows stay out: the
-    // finder cannot open a popup. It runs once per menu open; a closed menu costs nothing.
+    // read or write a setting, play an animation, open a popup, send input or change the tab. Each page runs once per
+    // subtab, because a page only draws the tab that is selected. It runs once per menu open; a closed menu costs
+    // nothing.
     const auto saved_cursor = ImGui::GetCursorScreenPos();
+    const auto saved_weapon = m_weapon_group;
+    const auto saved_visual = m_visual_group;
+    const auto saved_misc = m_misc_group;
+    const auto subtab_count = [](const int page) {
+        switch (page)
+        {
+        case 0:
+        case 1: return k_weapon_group_count;
+        case 2: return k_visual_group_count;
+        case 5: return k_misc_group_count;
+        default: return 1;
+        }
+    };
+    const auto set_subtab = [this](const int page, const int group) {
+        switch (page)
+        {
+        case 0:
+        case 1: m_weapon_group = group - 1; break;
+        case 2: m_visual_group = group; break;
+        case 5: m_misc_group = group; break;
+        default: break;
+        }
+    };
     [[maybe_unused]] const control_index::probe_scope probe{};
     ImGui::SetCursorScreenPos({-100000.0f, -100000.0f});
     ImGui::BeginChild("##control_index_probe", {772.0f, 900.0f}, ImGuiChildFlags_None,
@@ -299,33 +323,41 @@ void menu_t::index_pages()
                           ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     for (int page = 0; page < k_page_count; ++page)
     {
-        ImGui::PushID(4096 + page);
-        control_index::begin_page(k_page_names[page],
-                                  page <= 1 && m_weapon_group >= 0 ? k_weapon_groups[m_weapon_group + 1] : "");
-#if defined(VESTA_ASTRAL_MENU)
-        if (page == 4)
-            draw_astral_automation();
-        else
-#endif
+        const auto subtabs = subtab_count(page);
+        for (int subtab = 0; subtab < subtabs; ++subtab)
         {
-            push_menu_font(render::fonts().menu_source_18);
-            switch (page)
+            set_subtab(page, subtab);
+            ImGui::PushID(4096 + page * 32 + subtab);
+            control_index::begin_page(k_page_names[page], page_subtab(page, m_weapon_group, m_visual_group, m_misc_group));
+#if defined(VESTA_ASTRAL_MENU)
+            if (page == 4)
+                draw_astral_automation();
+            else
+#endif
             {
-            case 0: draw_aimbot(); break;
-            case 1: draw_triggerbot(); break;
-            case 2: draw_visuals(); break;
-            case 3: draw_walk_bot(); break;
-            case 4: draw_automation(); break;
-            case 5: draw_misc(); break;
-            default: draw_configs(); break;
+                push_menu_font(render::fonts().menu_source_18);
+                switch (page)
+                {
+                case 0: draw_aimbot(); break;
+                case 1: draw_triggerbot(); break;
+                case 2: draw_visuals(); break;
+                case 3: draw_walk_bot(); break;
+                case 4: draw_automation(); break;
+                case 5: draw_misc(); break;
+                default: draw_configs(); break;
+                }
+                ImGui::PopFont();
             }
-            ImGui::PopFont();
+            control_index::end_page();
+            ImGui::PopID();
         }
-        control_index::end_page();
-        ImGui::PopID();
     }
     ImGui::EndChild();
     ImGui::SetCursorScreenPos(saved_cursor);
+    // The pass must not leave a different tab selected than the one the player is looking at.
+    m_weapon_group = saved_weapon;
+    m_visual_group = saved_visual;
+    m_misc_group = saved_misc;
 }
 
 void menu_t::draw_content()
@@ -341,8 +373,7 @@ void menu_t::draw_content()
     const auto t = 1.0f - std::pow(1.0f - m_content_animation, 3.0f);
     ImGui::SetCursorPosY((1.0f - t) * 4.0f);
 
-    control_index::begin_page(k_page_names[m_page],
-                              m_page <= 1 && m_weapon_group >= 0 ? k_weapon_groups[m_weapon_group + 1] : "");
+    control_index::begin_page(k_page_names[m_page], page_subtab(m_page, m_weapon_group, m_visual_group, m_misc_group));
     if (m_page == 0)
         draw_aimbot();
     else if (m_page == 1)

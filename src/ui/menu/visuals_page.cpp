@@ -509,7 +509,7 @@ void menu_t::draw_visuals()
 {
     static constexpr void (*tab_pages[])(){draw_players_tab, draw_items_tab,   draw_projectiles_tab, draw_bomb_tab,
                                            draw_radar_tab,   draw_effects_tab, draw_crosshair_tab};
-    static constexpr const char* tabs[]{"Players", "Items", "Projectiles", "Bomb", "Radar", "Effects", "Crosshair"};
+    static constexpr auto& tabs = k_visual_groups;
     static_assert(std::size(tabs) == std::size(tab_pages));
     ImGui::SetCursorPos({14.0f, 8.0f});
     for (int i = 0; i < static_cast<int>(std::size(tabs)); ++i)

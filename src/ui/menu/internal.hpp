@@ -252,6 +252,30 @@ inline constexpr const char* k_page_names[]{"Aimbot", "Triggerbot", "Visuals", "
 inline constexpr int k_page_count = static_cast<int>(sizeof(k_page_names) / sizeof(k_page_names[0]));
 inline constexpr const char* k_weapon_groups[]{"Global", "Pistol", "SMG", "Rifle", "Shotgun", "Sniper", "Heavy"};
 inline constexpr int k_weapon_group_count = static_cast<int>(sizeof(k_weapon_groups) / sizeof(k_weapon_groups[0]));
+inline constexpr const char* k_visual_groups[]{"Players", "Items", "Projectiles", "Bomb", "Radar", "Effects",
+                                               "Crosshair"};
+inline constexpr int k_visual_group_count = static_cast<int>(sizeof(k_visual_groups) / sizeof(k_visual_groups[0]));
+inline constexpr const char* k_misc_groups[]{"General", "Overlay", "Movement", "Grenades", "Lua API"};
+inline constexpr int k_misc_group_count = static_cast<int>(sizeof(k_misc_groups) / sizeof(k_misc_groups[0]));
+
+// Current subtab of a page, in the same words the index records: the live draw and the probe must agree, or the same
+// row would be indexed twice under two subtabs.
+[[nodiscard]] inline std::string_view page_subtab(const int page, const int weapon_group, const int visual_group,
+                                                  const int misc_group)
+{
+    switch (page)
+    {
+    case 0:
+    case 1:
+        return weapon_group >= 0 && weapon_group + 1 < k_weapon_group_count ? k_weapon_groups[weapon_group + 1] : "";
+    case 2:
+        return visual_group >= 0 && visual_group < k_visual_group_count ? k_visual_groups[visual_group] : "";
+    case 5:
+        return misc_group >= 0 && misc_group < k_misc_group_count ? k_misc_groups[misc_group] : "";
+    default:
+        return "";
+    }
+}
 
 inline ImVec2 g_menu_min{};
 
