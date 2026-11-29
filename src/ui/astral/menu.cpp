@@ -330,7 +330,7 @@ void menu_t::draw_astral(float display_width, float display_height)
 
     if (ImGui::GetTime() < m_notice_until)
     {
-        ImGui::PushFont(render::fonts().menu_source_18);
+        push_menu_font(render::fonts().menu_source_18);
         ImGui::PushStyleColor(ImGuiCol_Text, packed(k_text_muted));
         ImGui::SetCursorScreenPos({min.x + 14.0f, max.y - k_footer_height - 18.0f});
         ImGui::TextUnformatted(render::localization::tr("Not visible right now"));
