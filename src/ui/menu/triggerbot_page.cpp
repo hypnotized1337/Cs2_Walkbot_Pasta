@@ -64,6 +64,8 @@ void menu_t::draw_triggerbot()
                                                    global.triggerbot_min_damage_override_mode,
                                                    global.triggerbot_min_damage_override_key);
                            });
+        if (!global.triggerbot_enabled)
+            cards_note("Turn on Master Switch to see the rest of the settings.");
     }
     else
     {
@@ -101,6 +103,10 @@ void menu_t::draw_triggerbot()
                                slider_row("Min Damage", group.triggerbot_min_damage, 1.0f, 100.0f, "", 1.0f);
                            });
         }
+        else if (group.use_global)
+            cards_note("This group follows Global. Turn off Inherit Global Settings to give it its own values.");
+        else
+            cards_note("Turn on Master Switch in the Global tab to edit this group.");
     }
     end_combat_page();
 }

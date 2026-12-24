@@ -219,7 +219,7 @@ bool config_tile(const config::library_entry& entry, const float width)
     {
         x -= 6.0f + 74.0f;
         ImGui::SetCursorScreenPos({x, min.y + (k_tile_height - button) * 0.5f});
-        if (pill_button("##load", "Load", 74.0f, tone::accent))
+        if (pill_button("##load", "Load", 74.0f, tone::accent, button))
         {
             report(key, library.load(entry), "Loaded");
             changed = true;
@@ -370,7 +370,7 @@ void menu_t::draw_configs()
 
     ImGui::SetCursorPos({14.0f, 12.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-    ImGui::BeginChild("##configs_cards", {772.0f, 578.0f}, false);
+    ImGui::BeginChild("##configs_cards", {772.0f, 568.0f}, false);
     begin_cards("##configs_grid");
     draw_config_library();
     end_cards();

@@ -523,9 +523,9 @@ void menu_t::draw_visuals()
         }
     }
 
-    ImGui::SetCursorPos({14.0f, 42.0f});
+    ImGui::SetCursorPos({14.0f, 44.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-    ImGui::BeginChild("##visual_cards", {772.0f, 548.0f}, false);
+    ImGui::BeginChild("##visual_cards", {772.0f, 536.0f}, false);
     begin_cards("##visual_grid");
     tab_pages[std::clamp(m_visual_group, 0, static_cast<int>(std::size(tab_pages)) - 1)]();
     end_cards();

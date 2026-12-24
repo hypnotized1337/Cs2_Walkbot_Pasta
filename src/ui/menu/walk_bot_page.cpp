@@ -57,6 +57,10 @@ constexpr walk_tip_t k_walk_tips[]{
     {"Multi-Point", "Body Scale", "How far out from the chest centre its points spread."},
     {"Multi-Point", "Limbs Scale", "How far out from the limb centres their points spread."},
 
+    {"", "Target Prediction (Beta)",
+     "Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it."},
+    {"Target Prediction (Beta)", "Max Lead (ms)", "The furthest ahead it may aim. Lower is safer against sudden stops."},
+
     {"", "Autofire (Triggerbot Settings)", "Fires when the bot's own aim is on a target, using the Triggerbot tab's settings."},
     {"", "Spray Mode (Beta)", "Holds the trigger on SMGs, rifles and machine guns instead of one press per shot."},
     {"Spray Mode (Beta)", "Settle Before First Shot (ms)",
@@ -177,7 +181,7 @@ void menu_t::draw_walk_bot()
 
     ImGui::SetCursorPos({14.0f, 12.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-    ImGui::BeginChild("##walk_bot_cards", {772.0f, 578.0f}, false);
+    ImGui::BeginChild("##walk_bot_cards", {772.0f, 568.0f}, false);
     begin_cards("##walk_bot_grid");
 
     // The page's rows get a long-hover tooltip each; the table above holds their text. Nothing outside this scope
@@ -200,7 +204,7 @@ void menu_t::draw_walk_bot()
                                           });
                    });
     // Spray lives with the walk bot's other combat switches: one toggle here, no burst tuning to configure.
-    const auto combat_rows = 5;
+    const auto combat_rows = 6;
     card_in_column("walk_combat", "COMBAT", combat_rows, 0,
                    [&]
                    {
@@ -216,6 +220,9 @@ void menu_t::draw_walk_bot()
                                             ui::menu::combat::multipoint_row(walk.aim_multipoint,
                                                                              walk.aim_multipoint_config);
                                         });
+                       toggle_popup_row("Target Prediction (Beta)", walk.aim_prediction, 1,
+                                        [&]
+                                        { slider_row("Max Lead (ms)", walk.aim_prediction_max_ms, 10, 100); });
                        toggle_row("Autofire (Triggerbot Settings)", walk.autofire);
                        // The spray is the autofire held down: with Autofire off the mode has no owner for the
                        // trigger, so its settings stay visible but the row cannot be switched on out of context.

@@ -1,8 +1,6 @@
 #include <stdafx.hpp>
 #include <features/misc/walk_bot_detail.hpp>
 #include <simulation/collision.hpp>
-#include <config/misc.hpp>
-#include <config/settings.hpp>
 #include <diagnostics/journal.hpp>
 #include <game/state/services.hpp>
 
@@ -318,17 +316,30 @@ float walk_bot_t::route_length(const std::vector<step>& steps, const foundation:
 
 void walk_bot_t::install_path(std::shared_ptr<const path> route, const foundation::vec3& destination)
 {
+    // A hunt swaps the route under a walking player every time its target moves. The stuck watch goes on across that
+    // swap: restarting it each time meant a player pressed against a wall was never seen as stuck.
+    m_action_index = static_cast<std::size_t>(-1);
+    m_jump_attempts = 0;
+    m_off_path_since = {};
+    m_next_obstacle_scan = {}; // the known obstacle lay across the old route
     std::scoped_lock lock(m_route_mutex);
     m_destination = destination;
     m_has_destination = true;
     m_path = std::move(route);
     m_progress.store(0.0f, std::memory_order_release);
+}
+
+void walk_bot_t::clear_route_watch()
+{
     m_action_index = static_cast<std::size_t>(-1);
     m_jump_attempts = 0;
     m_off_path_since = {};
     m_stuck_since = {};
     m_stuck_stage = 0;
     m_headway.reset();
+    m_obstacle = {};
+    m_next_obstacle_scan = {};
+    m_render_obstacle.store(foundation::vec3{}, std::memory_order_release);
 }
 
 void walk_bot_t::vary_route()
@@ -340,16 +351,11 @@ void walk_bot_t::vary_route()
 
 void walk_bot_t::reset_route()
 {
+    clear_route_watch();
     std::scoped_lock lock(m_route_mutex);
     m_path.reset();
     m_has_destination = false;
     m_progress.store(0.0f, std::memory_order_release);
-    m_action_index = static_cast<std::size_t>(-1);
-    m_jump_attempts = 0;
-    m_off_path_since = {};
-    m_stuck_since = {};
-    m_stuck_stage = 0;
-    m_headway.reset();
 }
 
 bool walk_bot_t::plan_to(const simulation::nav_graph& graph, const player_state& player, const std::uint32_t goal_area,
@@ -358,8 +364,6 @@ bool walk_bot_t::plan_to(const simulation::nav_graph& graph, const player_state&
     const auto start = graph.locate(player.origin);
     if (start < 0)
         return false;
-    const auto snapshot = config::get_runtime_snapshot();
-    const auto& cfg = snapshot->general.m_walk_bot;
     const auto allowed = [this](const std::uint32_t from, const std::uint32_t to)
     { return !m_banned.contains({from, to}); };
     // A new character for every plan: areas cost up to 45% more at random (a different but still sensible way through),
@@ -428,6 +432,11 @@ bool walk_bot_t::plan_random(const simulation::nav_graph& graph, const player_st
                                                         { return link.kind == simulation::nav_graph::move::walk; });
             if (ways_out < 3)
                 continue;
+            // The cheap test first: most samples are too near, too far or already visited, and need no rays.
+            const auto score = walk_logic::destination_score(player.origin, m_heading, area.center, recent,
+                                                             noise(m_random), rules);
+            if (!score)
+                continue;
             if (const auto& world = simulation::collision(); world.valid())
             {
                 int open = 0;
@@ -441,9 +450,7 @@ bool walk_bot_t::plan_random(const simulation::nav_graph& graph, const player_st
                 if (open < 5)
                     continue;
             }
-            if (const auto score = walk_logic::destination_score(player.origin, m_heading, area.center, recent,
-                                                                 noise(m_random), rules))
-                candidates.push_back({index, *score});
+            candidates.push_back({index, *score});
         }
         std::ranges::sort(candidates, [](const candidate& l, const candidate& r) { return l.score > r.score; });
         int tried = 0;
@@ -530,6 +537,17 @@ bool walk_bot_t::plan_recording(const simulation::nav_graph& graph, const player
             join = i;
         }
     }
+    // On the floor, or on a jump's flat stretch? Decides where a recorded jump came down.
+    const auto on_floor = [&](const foundation::vec3& point)
+    {
+        const auto area = graph.locate(point, 0.0f);
+        return area >= 0 &&
+               std::abs(point.z - graph.floor_height(static_cast<std::uint32_t>(area), point.x, point.y)) < 10.0f;
+    };
+    // Not in the middle of a recorded jump: that point hangs in the air.
+    for (int skipped = 0; skipped < 24 && join + 2 < chosen.points.size() && !on_floor(chosen.points[join].position);
+         ++skipped)
+        ++join;
     if (join + 2 >= chosen.points.size())
         join = 0;
     const auto& entry = chosen.points[join].position;
@@ -542,10 +560,11 @@ bool walk_bot_t::plan_recording(const simulation::nav_graph& graph, const player
         const auto start = graph.locate(player.origin);
         if (area < 0 || start < 0)
             return false;
-        const auto snapshot = config::get_runtime_snapshot();
-        const auto& cfg = snapshot->general.m_walk_bot;
+        // Crossings that failed this life are left out here too, or the bot walks into the same one again.
         const auto steps =
-            graph.route(static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(area), entry, true, true);
+            graph.route(static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(area), entry, true, true,
+                        [this](const std::uint32_t from, const std::uint32_t to)
+                        { return !m_banned.contains({from, to}); });
         if (steps.empty())
             return false;
         const auto approach = build_path(graph, steps, player.origin);
@@ -555,18 +574,35 @@ bool walk_bot_t::plan_recording(const simulation::nav_graph& graph, const player
     if (combined->empty())
         combined->push_back({.position = player.origin});
     auto previous = combined->back().position;
+    std::size_t landing = 0; // the end of the recorded jump being laid down
     for (std::size_t i = join; i < chosen.points.size(); ++i)
     {
         const auto& recorded = chosen.points[i];
         travelled += previous.distance(recorded.position);
         previous = recorded.position;
         path_point point{.position = recorded.position, .distance = travelled};
-        point.duck = (recorded.flags & walk_logic::recorded_point::duck) != 0;
-        if ((recorded.flags & walk_logic::recorded_point::jump) && i + 1 < chosen.points.size())
+        if (i < landing)
         {
-            point.act = point.duck ? action::crouch_jump : action::jump;
-            point.goal = chosen.points[i + 1].position;
-            point.goal_distance = travelled + recorded.position.distance(point.goal);
+            // The arc of a jump: the crossing itself covers it.
+            point.in_action = true;
+            combined->push_back(point);
+            continue;
+        }
+        point.duck = (recorded.flags & walk_logic::recorded_point::duck) != 0;
+        // The whole jump is one crossing from take-off to landing. The next point after a take-off is still in the
+        // air, and a landing there can never be reached.
+        if (const auto end = walk_logic::jump_landing(chosen.points, i, on_floor))
+        {
+            landing = *end;
+            bool crouched = false;
+            point.goal_distance = travelled;
+            for (auto k = i; k < landing; ++k)
+            {
+                crouched = crouched || (chosen.points[k].flags & walk_logic::recorded_point::duck) != 0;
+                point.goal_distance += chosen.points[k].position.distance(chosen.points[k + 1].position);
+            }
+            point.act = crouched ? action::crouch_jump : action::jump;
+            point.goal = chosen.points[landing].position;
             point.from = point.to = 0xffffffffu; // recorded jumps are never banned
         }
         combined->push_back(point);

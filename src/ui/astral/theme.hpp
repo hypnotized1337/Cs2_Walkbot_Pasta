@@ -137,7 +137,7 @@ struct metrics_t {
 
     // Typography (ImGui pixel sizes: ascent - descent)
     float font_body = 15.0f;
-    float font_header = 18.0f;
+    float font_header = 14.0f;
     float font_title = 17.5f;
     float font_small = 11.0f;
     float font_tiny = 9.0f;

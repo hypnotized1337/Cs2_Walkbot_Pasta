@@ -52,6 +52,145 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Fight hand: the two things it can know ahead instead of chasing with its smoothing.
+
+// Undoes the recoil as it comes. The smoothing is there for turning onto a target; left to follow the kick as well, a
+// calm hand trails the climb of a spray and its bullets land above the target.
+class recoil_follow
+{
+public:
+    struct result
+    {
+        foundation::vec2 step{};    // degrees to move the view now
+        foundation::vec2 pending{}; // the part of the aim error this owns, not to be smoothed a second time
+    };
+
+    // `punch` is the bullet-scale punch the game adds to the view (pitch, yaw).
+    result update(const foundation::vec2& punch, const float dt)
+    {
+        if (!m_valid)
+        {
+            m_last = punch; // what is already there belongs to the ordinary error
+            m_left = {};
+            m_valid = true;
+        }
+        m_left.x -= punch.x - m_last.x;
+        m_left.y -= punch.y - m_last.y;
+        m_last = punch;
+        const auto pending = m_left;
+        const auto share = 1.0f - std::exp(-std::max(dt, 0.0f) / k_response);
+        const foundation::vec2 step{m_left.x * share, m_left.y * share};
+        m_left.x -= step.x;
+        m_left.y -= step.y;
+        return {step, pending};
+    }
+    void reset() noexcept { m_valid = false; }
+
+private:
+    static constexpr float k_response = 0.015f; // seconds; about one server tick
+    foundation::vec2 m_last{};
+    foundation::vec2 m_left{};
+    bool m_valid{};
+};
+
+// Where an enemy will be a few hundredths of a second from now, by the game's own movement rules: straight on with the
+// acceleration it is showing, never past the point where it would stop, and a falling arc in the air.
+class target_motion
+{
+public:
+    // Once per world sample. `sim_time` is the game time the sample belongs to.
+    void observe(const std::uintptr_t id, const foundation::vec3& origin, const foundation::vec3& velocity,
+                 const bool on_ground, const float sim_time)
+    {
+        const auto finite = [](const foundation::vec3& v)
+        { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+        if (!finite(origin) || !finite(velocity) || velocity.length() > 2000.0f)
+        {
+            m_id = 0;
+            return;
+        }
+        const auto dt = sim_time - m_time;
+        if (id != m_id || !(dt >= 0.0f) || dt > 0.25f || origin.distance(m_origin) > 150.0f)
+        {
+            m_acceleration = {}; // another enemy, a respawn or a teleport: no history
+            m_samples = 1;
+        }
+        else if (dt > 0.0f)
+        {
+            foundation::vec3 seen{(velocity.x - m_velocity.x) / dt, (velocity.y - m_velocity.y) / dt, 0.0f};
+            const bool turned = velocity.x * m_velocity.x + velocity.y * m_velocity.y < 0.0f;
+            if (turned || std::hypot(seen.x, seen.y) > k_max_acceleration)
+            {
+                m_acceleration = {};
+                m_samples = 1;
+            }
+            else
+            {
+                const auto blend = 1.0f - std::exp(-dt / 0.03f);
+                m_acceleration.x += (seen.x - m_acceleration.x) * blend;
+                m_acceleration.y += (seen.y - m_acceleration.y) * blend;
+                ++m_samples;
+            }
+        }
+        m_id = id;
+        m_origin = origin;
+        m_velocity = velocity;
+        m_on_ground = on_ground;
+        m_time = sim_time;
+    }
+
+    [[nodiscard]] bool tracks(const std::uintptr_t id) const noexcept { return id != 0 && id == m_id; }
+
+    // How far it moves in `seconds`.
+    [[nodiscard]] foundation::vec3 displacement(const float seconds, const float gravity = 800.0f) const
+    {
+        if (m_id == 0 || !(seconds > 0.0f))
+            return {};
+        auto t = std::min(seconds, 0.12f);
+        if (!m_on_ground)
+            return {m_velocity.x * t, m_velocity.y * t, m_velocity.z * t - 0.5f * gravity * t * t};
+        const auto a = m_samples >= 3 ? m_acceleration : foundation::vec3{};
+        // Braking ends at a standstill; carrying it on would send the aim backwards.
+        const auto along = a.x * m_velocity.x + a.y * m_velocity.y;
+        if (along < 0.0f)
+            t = std::min(t, (m_velocity.x * m_velocity.x + m_velocity.y * m_velocity.y) / -along);
+        return {m_velocity.x * t + 0.5f * a.x * t * t, m_velocity.y * t + 0.5f * a.y * t * t, 0.0f};
+    }
+
+    [[nodiscard]] foundation::vec3 velocity() const noexcept
+    {
+        return m_id == 0 ? foundation::vec3{}
+                         : foundation::vec3{m_velocity.x, m_velocity.y, m_on_ground ? 0.0f : m_velocity.z};
+    }
+    void reset() noexcept { m_id = 0; }
+
+private:
+    static constexpr float k_max_acceleration = 4500.0f; // more is a correction by the server, not running
+    std::uintptr_t m_id{};
+    foundation::vec3 m_origin{};
+    foundation::vec3 m_velocity{};
+    foundation::vec3 m_acceleration{};
+    float m_time{};
+    int m_samples{};
+    bool m_on_ground{true};
+};
+
+// How fast (degrees a second: pitch, yaw) a point at `to` from the eye moves across the view at `velocity`.
+[[nodiscard]] inline foundation::vec2 angular_rate(const foundation::vec3& to, const foundation::vec3& velocity)
+{
+    constexpr float k_degrees = 57.2957795f;
+    constexpr float k_limit = 400.0f; // nobody tracks faster; right next to someone the angle explodes
+    const auto flat_sqr = to.x * to.x + to.y * to.y;
+    if (!(flat_sqr > 32.0f * 32.0f))
+        return {};
+    const auto flat = std::sqrt(flat_sqr);
+    const auto closing = (to.x * velocity.x + to.y * velocity.y) / flat;
+    const auto yaw = (to.x * velocity.y - to.y * velocity.x) / flat_sqr * k_degrees;
+    const auto pitch = -(velocity.z * flat - to.z * closing) / (flat_sqr + to.z * to.z) * k_degrees;
+    return {std::clamp(pitch, -k_limit, k_limit), std::clamp(yaw, -k_limit, k_limit)};
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Hunt: which enemy to run at.
 
 struct hunt_candidate
@@ -339,6 +478,38 @@ struct recording
 {
     const auto moved = std::hypot(next.position.x - last.position.x, next.position.y - last.position.y);
     return moved >= spacing || std::abs(next.position.z - last.position.z) >= 24.0f || next.flags != last.flags;
+}
+
+// Where a jump that starts at `takeoff` comes down: the first point back on a floor after one in the air. Floors are
+// asked of `on_floor(position)`; a surface it does not know (a crate) is told by two level steps in a row, which an arc
+// never has. Empty when the point starts no jump, or the player never left the ground.
+template<class OnFloor>
+[[nodiscard]] std::optional<std::size_t> jump_landing(std::span<const recorded_point> points,
+                                                      const std::size_t takeoff, OnFloor&& on_floor)
+{
+    constexpr std::size_t k_longest = 40; // points; a jump covers about 10, a long drop some more
+    constexpr float k_level = 2.0f;
+    if (takeoff >= points.size() || !(points[takeoff].flags & recorded_point::jump))
+        return std::nullopt;
+    bool airborne = false;
+    const auto last = std::min(points.size(), takeoff + 1 + k_longest);
+    for (auto i = takeoff + 1; i < last; ++i)
+    {
+        const auto& position = points[i].position;
+        if (on_floor(position))
+        {
+            if (airborne)
+                return i;
+            if (!(points[i].flags & recorded_point::jump))
+                return std::nullopt; // the key was pressed, the feet stayed down
+            continue;
+        }
+        airborne = true;
+        if (i >= takeoff + 3 && std::abs(position.z - points[i - 1].position.z) < k_level &&
+            std::abs(points[i - 1].position.z - points[i - 2].position.z) < k_level)
+            return i;
+    }
+    return std::nullopt;
 }
 
 // Plain text: a header line, then one point per line ("x y z flags"). Readable and diff-friendly.

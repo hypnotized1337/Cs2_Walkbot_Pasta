@@ -11,9 +11,13 @@ namespace features::aimbot
 namespace
 {
 // A lock and an aim sample published by the movement worker are only trusted while they are fresh. The walk bot
-// publishes its lock every movement tick and its aim every view step (about 4 ms), so three missed hand updates must
-// release the spray; a frozen worker must not leave the attack button held on a stale frame.
-constexpr auto k_spray_sample_max_age = std::chrono::milliseconds(12);
+// publishes its lock every movement tick and its aim every view step (about 4 ms), so a frozen worker must release
+// the spray instead of leaving the attack button held on a stale frame. One late wake-up of that thread is about 16 ms
+// and must not.
+constexpr auto k_spray_sample_max_age = std::chrono::milliseconds(25);
+// A held trigger on a weapon that is ready has shot by now. If not, the game lost the press.
+constexpr auto k_spray_silent = std::chrono::milliseconds(150);
+constexpr auto k_spray_press_gap = std::chrono::milliseconds(32); // longer than a frame and a tick, so the up is seen
 // Bounds for the configurable thresholds and settle window, shared with the Walk Bot tab and the JSON clamps.
 constexpr float k_spray_error_min = 0.5f;
 constexpr float k_spray_error_max = 6.0f;
@@ -47,7 +51,7 @@ void aimbot_t::reset()
             m_trigger_held = false;
     }
     m_spray_weapon = 0;
-    m_spray_lock_since = {};
+    m_spray_gate.reset();
     m_trigger_press_shots = -1;
     m_trigger_release_time = {};
     m_seed_press_active = false;
@@ -129,9 +133,8 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
     const auto aim_fresh = fresh(g_walk_autofire_aim_at.load(std::memory_order_acquire));
     const auto aim_valid = g_walk_autofire_aim_valid.load(std::memory_order_acquire);
     const auto aim_error = g_walk_autofire_aim_error.load(std::memory_order_relaxed);
-    // Hysteresis: the hand must be closer to start a spray than to keep one. A single threshold around the aim's
-    // normal tracking error chatters the attack button on and off every few ticks. Both come from the Walk Bot tab;
-    // keep is floored at start so a hand-edited config cannot release on the tick after its own start gate.
+    // Hysteresis: the hand must be closer to start a spray than to keep one (spray_gate). Both limits come from the
+    // Walk Bot tab.
     const auto snapshot = runtime_config();
     const auto start_error = snapshot
                                  ? std::clamp(snapshot->general.m_walk_bot.spray_start_error, k_spray_error_min,
@@ -141,41 +144,36 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
                                 ? std::clamp(snapshot->general.m_walk_bot.spray_keep_error, k_spray_error_min,
                                              k_spray_error_max)
                                 : 3.0f;
-    const auto error_limit = m_spray_state == spray_state::spraying ? std::max(keep_error, start_error)
-                                                                    : start_error;
     const auto settle_ms = snapshot ? std::clamp(snapshot->general.m_walk_bot.spray_settle_ms, 0, k_spray_settle_max_ms)
                                     : 0;
-    const auto settle = std::chrono::milliseconds{settle_ms};
     // The walk bot's aim error is the only on-target test this mode uses: no extra trace, FOV or visibility pass. A
-    // lock whose hand is not steering, or whose error grew past the keep threshold, releases on this tick.
-    const auto on_target =
-        aim_valid && aim_fresh && std::isfinite(aim_error) && aim_error <= error_limit;
-    const auto locked = requested && parts != 0 && lock_fresh && on_target;
+    // lock whose hand is not steering releases on this tick.
+    const auto locked = requested && parts != 0 && lock_fresh && aim_valid && aim_fresh;
     const auto spray_weapon = ctx.valid && game::rules::is_spray_weapon(ctx.weapon_type);
     const auto weapon_ready = spray_weapon && !ctx.is_reloading && ctx.clip != 0;
     const auto input_ready = render::combat_input_ready() && !render::menu_open();
     auto& input = platform::windows::bound_input();
+    const auto now = std::chrono::steady_clock::now();
+    const auto verdict = m_spray_gate.update({locked && weapon_ready && input_ready, aim_error,
+                                              g_walk_autofire_aim_size.load(std::memory_order_relaxed), start_error,
+                                              keep_error, std::chrono::milliseconds{settle_ms}},
+                                             now);
 
     if (m_spray_state == spray_state::idle)
     {
-        if (!locked || !weapon_ready || !input_ready)
-        {
-            m_spray_lock_since = {};
+        if (verdict == spray_gate::verdict::off)
             return false;
-        }
         // A lock is not a settled hand: the fight aim can cross the start threshold while it is still swinging onto
-        // the target, and a press on that passing tick spends the burst where the crosshair was. Wait until the lock
-        // has held inside the start error for the settle window. The spray owns the trigger meanwhile (true), so the
-        // per-shot triggerbot cannot split the settle with a single shot of its own.
-        const auto now = std::chrono::steady_clock::now();
-        if (m_spray_lock_since == std::chrono::steady_clock::time_point{})
-            m_spray_lock_since = now;
-        if (settle > std::chrono::milliseconds::zero() && now - m_spray_lock_since < settle)
+        // the target, and a press on that passing tick spends the burst where the crosshair was. The spray owns the
+        // trigger while it settles (true), so the per-shot triggerbot cannot split the settle with a shot of its own.
+        if (verdict == spray_gate::verdict::settling || now < m_spray_press_after)
             return true;
         if (!input.pointer(0, 0, platform::windows::pointer_action::primary_down))
             return false;
         m_spray_state = spray_state::spraying;
         m_spray_weapon = ctx.weapon;
+        m_spray_shots = -1;
+        m_spray_shot_at = now;
         begin_spray_log();
         m_trigger_held = true;
         // The spray is not a per-shot press: keep every trigger/seed latch out of its way.
@@ -188,10 +186,28 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
         return true;
     }
 
-    if (!locked || !weapon_ready || ctx.weapon != m_spray_weapon || !input_ready)
+    if (verdict != spray_gate::verdict::hold || ctx.weapon != m_spray_weapon)
     {
         end_autospray();
         return false;
+    }
+    // The button can be up in the game while it counts as held here: a click of the player's own mouse ends with an up,
+    // and a press during a draw or a screen change is dropped. Nothing else notices, so the bot stood there aiming with
+    // a loaded gun. The shot counter tells: press again when a ready weapon stays silent.
+    const auto pawn = game::local_player().pawn();
+    const auto shots = pawn ? game::bound_memory().process.load<std::int32_t>(
+                                  pawn + SCHEMA("C_CSPlayerPawn", "m_iShotsFired"_id))
+                            : -1;
+    if (shots != m_spray_shots || !ctx.weapon_ready)
+    {
+        m_spray_shots = shots;
+        m_spray_shot_at = now;
+    }
+    else if (now - m_spray_shot_at > k_spray_silent)
+    {
+        end_autospray();
+        m_spray_press_after = now + k_spray_press_gap;
+        return true;
     }
     // Another feature may have lifted the shared injected button between ticks; put it back down, and end the session
     // when even that fails rather than leave the state machine claiming a press that is not there.
@@ -209,7 +225,7 @@ void aimbot_t::end_autospray() noexcept
         return;
     m_spray_state = spray_state::idle;
     m_spray_weapon = 0;
-    m_spray_lock_since = {};
+    m_spray_gate.reset();
     // Nothing from this spray may survive into the next one: a pending pixel flushed after the release would move the
     // view with no button down, and a stale applied angle would be read as aim error by the next burst.
     m_rcs_applied = {};

@@ -31,7 +31,8 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     const auto snapshot = config::get_runtime_snapshot();
     // Publish the fight hand's error on every call, including the early returns below. The spray gate and its log read
     // these; a sample that stopped updating must be visible as stale, not mistaken for an old on-target reading.
-    const bool fight_gaze = target.how == gaze::mode::fight;
+    // The rear hand fights too: aimed by the camera alone it disagreed with the trigger, which tests the impact point.
+    const bool fight_gaze = target.how == gaze::mode::fight || target.how == gaze::mode::rear;
     // The game builds the shot from the base view plus the bullet-scale punch, not from the rendered camera alone.
     // Aiming at the camera leaves the predicted impact above the target by the punch (the Follow Recoil gap). Read the
     // same two values the game uses so the fight hand closes its loop on where the bullets actually go.
@@ -40,12 +41,17 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
         if (const auto punch = simulation::read_cached_punch(
                 game::bound_memory().process, player.pawn,
                 SCHEMA("C_CSPlayerPawn", "m_pAimPunchServices"_id)))
-            aim_punch = *punch;
+            m_aim_punch = *punch;
+    if (!fight_gaze)
+        m_aim_punch = {};
+    // A read that failed keeps the last value: a punch of zero for one tick would be undone as if it were real.
+    aim_punch = m_aim_punch;
     auto impact_view = player.base_view + aim_punch;
     impact_view.x = std::clamp(impact_view.x, -89.0f, 89.0f);
     impact_view.y = foundation::wrap_yaw(impact_view.y);
     float aim_sample_error = 999.0f;
     float aim_sample_delta = 0.0f;
+    float aim_sample_size = 0.0f;
     int aim_sample_px_x = 0;
     int aim_sample_px_y = 0;
     bool aim_sample_valid = false;
@@ -53,7 +59,8 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
         [&]() noexcept
         {
             features::aimbot::publish_walk_autofire_aim(fight_gaze && aim_sample_valid, aim_sample_error,
-                                                        aim_sample_delta, aim_sample_px_x, aim_sample_px_y);
+                                                        aim_sample_delta, aim_sample_px_x, aim_sample_px_y,
+                                                        aim_sample_size);
         });
     if (fight_gaze)
     {
@@ -63,7 +70,11 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
         aim_sample_error =
             std::hypot(foundation::wrap_yaw(target_yaw - impact_view.y), target_pitch - impact_view.x);
         aim_sample_valid = std::isfinite(aim_sample_error);
+        const auto radius = target.part == config::combat_profile::aim_part::head ? 4.0f : 5.0f;
+        aim_sample_size = degrees(std::atan2(radius, std::max(to.length(), 1.0f)));
     }
+    else
+        m_recoil_follow.reset();
     // Rear defense is an emergency turn and the knife chase has to face its target: both still take the view when
     // Turn Camera is off, unlike the walking camera.
     const bool knife = target.how == gaze::mode::fight && m_knife_target != 0;
@@ -120,6 +131,9 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     {
         foreign = false;
         m_view_resume_at = std::min(m_view_resume_at, now);
+        // The easing starts now as well. It used to stay at the end of the cancelled pause, up to 1.2 s ahead, and
+        // until then the hand moved by nothing: the crosshair rested next to the enemy and the trigger, rightly, waited.
+        m_view_ramp_from = std::min(m_view_ramp_from, now);
         if (rear)
         {
             m_view_holding = false;
@@ -192,12 +206,21 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
                                     std::sin(m_noise_phase * 79.0f + 2.3f) * 0.4f);
         }
     }
-    const foundation::vec2 control_view = fight ? foundation::vec2{impact_view.x, impact_view.y}
-                                                : foundation::vec2{player.view.x, player.view.y};
-    const foundation::vec2 error{target_pitch - control_view.x, foundation::wrap_yaw(target_yaw - control_view.y)};
+    const foundation::vec2 control_view = fight_gaze ? foundation::vec2{impact_view.x, impact_view.y}
+                                                     : foundation::vec2{player.view.x, player.view.y};
+    foundation::vec2 error{target_pitch - control_view.x, foundation::wrap_yaw(target_yaw - control_view.y)};
     const auto error_size = std::hypot(error.x, error.y);
     aim_sample_error = error_size;
     aim_sample_valid = std::isfinite(aim_sample_error);
+    // What is known ahead goes straight to the view; the hand below only gets the rest of the error.
+    foundation::vec2 ahead{};
+    if (fight_gaze)
+    {
+        const auto recoil = m_recoil_follow.update({aim_punch.x, aim_punch.y}, dt);
+        const auto rate = walk_logic::angular_rate(to, target.velocity);
+        ahead = {recoil.step.x + rate.x * dt, recoil.step.y + rate.y * dt};
+        error = {error.x - recoil.pending.x, error.y - recoil.pending.y};
+    }
 
     // The hand. A clear change of where to look is a turn: minimum-jerk over a Fitts-law duration (quick and smooth,
     // no jump and no shake), each step covering its share of what is still left so a moving point is followed, bent
@@ -257,7 +280,7 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     // Coming back after the view was taken eases in. The rear turn is already timed by its own smoothing.
     const auto ramp_t = std::clamp(std::chrono::duration<float>(now - m_view_ramp_from).count() / 0.25f, 0.0f, 1.0f);
     const auto ramp = rear ? 1.0f : ramp_t * ramp_t * (3.0f - 2.0f * ramp_t);
-    step = {step.x * ramp, step.y * ramp};
+    step = {step.x * ramp + ahead.x, step.y * ramp + ahead.y};
     aim_sample_delta = std::hypot(step.x, step.y);
     m_view_velocity = {step.x / dt, step.y / dt};
 

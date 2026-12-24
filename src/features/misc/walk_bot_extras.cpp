@@ -35,7 +35,9 @@ constexpr float k_eye = 64.0f;
            (team == 3 ? L"ct" : L"t");
 }
 
-[[nodiscard]] std::string current_map()
+} // namespace
+
+std::string walk_detail::current_map()
 {
     const auto level = game::level().name();
     if (!level || level->empty())
@@ -47,10 +49,9 @@ constexpr float k_eye = 64.0f;
         map.resize(dot);
     return map;
 }
-} // namespace
 
 // Reason codes (journal walkbot.idle): 1 no navigation mesh, 2 game not focused or a Vesta/chat input open, 3 local
-// pawn not readable, 4 movement owned by Auto Stop, 5 no route from here, 6 a game menu or
+// pawn not readable, 4 movement owned by a grenade throw or the buy menu, 5 no route from here, 6 a game menu or
 // screen is open, 7 the player moves on their own, 8 recording, 9 fighting an enemy in sight.
 void walk_bot_t::note_idle(const std::uint32_t reason)
 {
@@ -170,10 +171,11 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
     }
     else
     {
+        // The zone first: it is already known, while the round is read from the game on every tick.
+        if (!player.in_buy_zone || now - m_spawned_at < std::chrono::milliseconds(500))
+            return;
         const auto round = read_game_rules().rounds;
         if (m_bought_round == round && m_bought_life_round == m_life)
-            return;
-        if (!player.in_buy_zone || now - m_spawned_at < std::chrono::milliseconds(500))
             return;
         m_bought_round = round;
         m_bought_life_round = m_life; // once per round, and per life within it (warmup respawns)
@@ -267,11 +269,13 @@ void walk_bot_t::load_recordings(const std::string& map, const int team)
     m_recordings.clear();
     std::error_code error;
     const auto folder = recordings_folder(map, team);
-    for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+    // Stepped by hand with an error code: the range-for's increment throws, and an exception here ends the process.
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
     {
-        if (!entry.is_regular_file() || entry.path().extension() != L".route")
+        std::error_code entry_error;
+        if (!it->is_regular_file(entry_error) || it->path().extension() != L".route")
             continue;
-        std::ifstream in(entry.path(), std::ios::binary);
+        std::ifstream in(it->path(), std::ios::binary);
         std::ostringstream text;
         text << in.rdbuf();
         if (auto parsed = walk_logic::parse_recording(text.str()))
@@ -282,9 +286,34 @@ void walk_bot_t::load_recordings(const std::string& map, const int team)
     m_recordings_shown = std::move(shown);
 }
 
+// Ends the recording in progress, if any, and keeps what was walked.
+void walk_bot_t::finish_recording()
+{
+    if (!m_recording_active)
+        return;
+    {
+        std::scoped_lock lock(m_route_mutex);
+        m_recording_active = false;
+    }
+    if (m_recording.points.size() < 2)
+        return;
+    std::error_code error;
+    const auto folder = recordings_folder(m_recording.map, m_recording.team);
+    std::filesystem::create_directories(folder, error);
+    const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+    std::ofstream out(folder / (std::to_string(stamp) + ".route"), std::ios::binary | std::ios::trunc);
+    out << walk_logic::serialize(m_recording);
+    out.close();
+    diagnostics::emit(diagnostics::event::walkbot_route,
+                      out ? diagnostics::severity::information : diagnostics::severity::warning,
+                      diagnostics::code_domain::worker,
+                      out ? static_cast<std::uint32_t>(m_recording.points.size()) : 0u);
+    load_recordings(m_recording.map, m_recording.team);
+}
+
 // The record key starts and stops a recording of the player's own walk: position every 24 units and every change of
 // jump, crouch or use. Saved per map and team; the recorded-routes mode plays them back.
-void walk_bot_t::record(const player_state& player, const clock::time_point now)
+void walk_bot_t::record(const player_state& player)
 {
     const auto snapshot = config::get_runtime_snapshot();
     const auto& cfg = snapshot->general.m_walk_bot;
@@ -293,7 +322,6 @@ void walk_bot_t::record(const player_state& player, const clock::time_point now)
                      gateway.physical_key_down(static_cast<std::uint16_t>(cfg.record_key));
     const bool pressed = key && !m_record_key_was_down;
     m_record_key_was_down = key;
-    static_cast<void>(now);
 
     if (pressed && !m_recording_active)
     {
@@ -304,22 +332,7 @@ void walk_bot_t::record(const player_state& player, const clock::time_point now)
     }
     if (pressed && m_recording_active)
     {
-        {
-            std::scoped_lock lock(m_route_mutex);
-            m_recording_active = false;
-        }
-        if (m_recording.points.size() >= 2)
-        {
-            std::error_code error;
-            const auto folder = recordings_folder(m_recording.map, m_recording.team);
-            std::filesystem::create_directories(folder, error);
-            const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
-            std::ofstream out(folder / (std::to_string(stamp) + ".route"), std::ios::binary | std::ios::trunc);
-            out << walk_logic::serialize(m_recording);
-            diagnostics::emit(diagnostics::event::walkbot_route, diagnostics::severity::information,
-                              diagnostics::code_domain::worker, static_cast<std::uint32_t>(m_recording.points.size()));
-            load_recordings(m_recording.map, m_recording.team);
-        }
+        finish_recording();
         return;
     }
     if (!m_recording_active)

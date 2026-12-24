@@ -20,6 +20,14 @@ namespace ui::astral::draw {
 
 [[nodiscard]] inline ImVec4 fade(const ImVec4& c, float alpha) noexcept { return ImVec4(c.x, c.y, c.z, c.w * alpha); }
 
+// Ink for text and marks on a filled accent shape. The accent is pale, where white
+// disappears, so the side of the contrast is picked from the fill's luminance.
+[[nodiscard]] inline ImVec4 readable_ink(const ImVec4& fill) noexcept
+{
+    const float luminance = 0.2126f * fill.x + 0.7152f * fill.y + 0.0722f * fill.z;
+    return luminance > 0.58f ? ImVec4(0.07f, 0.07f, 0.08f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
 // Packs through GetColorU32(ImVec4) so style.Alpha (window fades, BeginDisabled, search dimming) always applies.
 [[nodiscard]] inline ImU32 col(const ImVec4& c, float alpha = 1.0f) { return ImGui::GetColorU32(fade(c, alpha)); }
 

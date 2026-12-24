@@ -1,7 +1,6 @@
 #include <stdafx.hpp>
-#ifdef VESTA_ASTRAL_MENU
+#include "../astral/draw.hpp"
 #include "../astral/widgets.hpp"
-#endif
 #include <ui/menu/control_index.hpp>
 #include <ui/menu/library_widgets.hpp>
 #include <render/fonts.hpp>
@@ -15,20 +14,11 @@ namespace ui::menu::detail
 {
 namespace
 {
-#ifdef VESTA_ASTRAL_MENU
 constexpr float k_tile_rounding = 6.0f;
-#else
-constexpr float k_tile_rounding = 2.0f;
-#endif
 constexpr float k_small_height = 24.0f;
-#ifdef VESTA_ASTRAL_MENU
 constexpr float k_control_rounding = 4.0f;
 constexpr float k_card_header_height = 32.0f;
 constexpr float k_card_vertical_padding = 11.0f;
-#else
-constexpr float k_control_rounding = 2.0f;
-constexpr float k_card_vertical_padding = 10.0f;
-#endif
 
 struct library_colors_t
 {
@@ -46,14 +36,9 @@ struct library_colors_t
 
 library_colors_t library_colors()
 {
-#ifdef VESTA_ASTRAL_MENU
     const auto& palette = ui::astral::widgets::get().pal;
-    return {palette.card, palette.panel, palette.frame_hover, palette.popup_border, palette.frame_active,
+    return {palette.panel, palette.frame, palette.frame_hover, palette.popup_border, palette.frame_active,
             palette.popup_border, palette.frame_active, palette.accent, palette.text, palette.text_dim};
-#else
-    return {k_bg_card, k_bg_panel, k_bg_hover, k_border, k_border_light, k_outline_dark, k_line, k_accent,
-            k_text_main, k_text_muted};
-#endif
 }
 
 [[nodiscard]] ImVec4 tone_color(const tone kind)
@@ -100,12 +85,7 @@ std::unordered_map<ImGuiID, int> g_armed_actions{};
     return color;
 }
 
-// Pick a readable label colour for a filled accent button instead of assuming the accent is always light.
-[[nodiscard]] ImVec4 readable_ink(const ImVec4& background)
-{
-    const auto luminance = 0.2126f * background.x + 0.7152f * background.y + 0.0722f * background.z;
-    return luminance > 0.58f ? ImVec4{0.07f, 0.07f, 0.08f, 1.0f} : ImVec4{1.0f, 1.0f, 1.0f, 1.0f};
-}
+using ui::astral::draw::readable_ink;
 } // namespace
 
 void draw_glyph(ImDrawList* draw, const glyph icon, const ImVec2 center, const ImU32 color)
@@ -146,11 +126,7 @@ void wide_card(const char* id, const char* title, const callback_ref body, const
 {
     // A fixed window inside the page: from the top of the free space to the bottom of the page.
     const auto top = std::max(g_cards_y[0], g_cards_y[1]);
-#ifdef VESTA_ASTRAL_MENU
     const auto width = g_cards_width * 2.0f + 12.0f;
-#else
-    const auto width = g_cards_width * 2.0f + 16.0f;
-#endif
     const auto page_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight();
     const auto height = std::max(160.0f, page_bottom - (g_cards_origin.y + top) - 1.0f);
     const auto body_min = ImVec2{g_cards_origin.x, g_cards_origin.y + top};
@@ -163,34 +139,24 @@ void wide_card(const char* id, const char* title, const callback_ref body, const
     ImGui::BeginChild(id, {width, height}, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     const auto title_pos = ImGui::GetCursorScreenPos();
     const auto right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-    auto* title_font = ImGui::GetFont();
     auto* draw = ImGui::GetWindowDrawList();
-    const auto title_size = ImGui::GetFontSize();
-#ifdef VESTA_ASTRAL_MENU
+    auto title_text = std::string{render::localization::tr(title)};
+    // The same title face as the column cards.
+    auto* title_font = ui::astral::widgets::get().fonts.bold;
+    const auto title_size = ui::astral::widgets::get().m.font_header;
     constexpr auto header_height = k_card_header_height;
     constexpr auto header_gap = 10.0f;
-#else
-    constexpr auto header_height = 26.0f;
-    constexpr auto header_gap = 4.0f;
-#endif
-    auto title_text = std::string{render::localization::tr(title)};
-    for (auto& character : title_text)
-        if (character >= 'A' && character <= 'Z')
-            character = static_cast<char>(character - 'A' + 'a');
-#ifdef VESTA_ASTRAL_MENU
     const auto title_y = title_pos.y + (header_height - title_size) * 0.5f;
     const auto actions_y = title_pos.y + (header_height - k_small_height) * 0.5f;
-#else
-    const auto title_y = title_pos.y - 4.0f;
-    const auto actions_y = title_pos.y + (title_size - k_small_height) * 0.5f;
-#endif
     draw->PushClipRect(title_pos, {right - actions_width - 10.0f, title_pos.y + header_height}, true);
-    draw->AddText(title_font, title_size, {title_pos.x, title_y}, packed(library_colors().text),
+    const auto title_color = packed(ui::astral::widgets::get().pal.text_dim);
+    const auto divider_color = packed(library_colors().border);
+    draw->AddText(title_font, title_size, {title_pos.x, title_y}, title_color,
                   title_text.c_str());
     draw->PopClipRect();
     // The separator belongs below the header, not through the title or the action buttons.
     const auto divider_y = title_pos.y + header_height - 1.0f;
-    draw->AddLine({title_pos.x, divider_y}, {right, divider_y}, packed(library_colors().line), 1.0f);
+    draw->AddLine({title_pos.x, divider_y}, {right, divider_y}, divider_color, 1.0f);
     ImGui::SetCursorScreenPos({right - actions_width, actions_y});
     actions();
     // Keep the body below the full header. Starting it after only the text height made the action row and the first
@@ -222,7 +188,8 @@ void wide_card(const char* id, const char* title, const callback_ref body, const
         page_draw->AddRectFilled(header_min, header_max, packed(wash), 5.0f, ImDrawFlags_RoundCornersTop);
         page_draw->AddRect(header_min, header_max, packed(edge), 5.0f, ImDrawFlags_RoundCornersTop, 2.0f);
     }
-    g_cards_y[0] = g_cards_y[1] = top + height + 16.0f;
+    // The gap end_cards() takes back off; anything larger leaves the page a few pixels too tall, with a scrollbar.
+    g_cards_y[0] = g_cards_y[1] = top + height + 12.0f;
 }
 
 float small_button_width(const char* label, const glyph icon)
@@ -269,7 +236,8 @@ bool small_button(const char* id, const glyph icon, const char* label, const ton
     draw->AddRectFilled(min, max, packed(dimmed(library_colors().outline, dim)), k_control_rounding);
     const auto tint = kind == tone::accent ? 0.18f : 0.28f;
     auto fill = mix(library_colors().panel, ImVec4{base.x, base.y, base.z, tint}, emphasis);
-    draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(dimmed(fill, dim)), 1.0f);
+    draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(dimmed(fill, dim)),
+                        k_control_rounding - 1.0f);
     auto border = mix(library_colors().border, base, kind == tone::accent ? 0.30f + emphasis * 0.70f : emphasis * 0.70f);
     if (focused)
         border = mix(border, library_colors().accent, 0.75f);
@@ -325,13 +293,15 @@ bool pill_button(const char* id, const char* label, const float width, const ton
         border = mix(normal, ImVec4{1.0f, 1.0f, 1.0f, 1.0f}, 0.18f + 0.16f * hover_t);
         border = mix(border, ImVec4{1.0f, 1.0f, 1.0f, 1.0f}, focus_t * 0.25f);
         ink = readable_ink(fill);
-        draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(dimmed(fill, dim)), 1.0f);
+        draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(dimmed(fill, dim)),
+                        k_control_rounding - 1.0f);
     }
     else
     {
         fill = mix(library_colors().panel, ImVec4{base.x, base.y, base.z, 0.30f}, hover_t);
         fill = mix(fill, ImVec4{base.x, base.y, base.z, 0.42f}, held_t);
-        draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(dimmed(fill, dim)), 1.0f);
+        draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(dimmed(fill, dim)),
+                        k_control_rounding - 1.0f);
     }
     draw->AddRect(min, max, packed(dimmed(border, dim)), k_control_rounding, 0, 1.0f);
     if (focus_t > 0.01f)
@@ -359,7 +329,8 @@ bool hint_input(const char* id, const char* hint, char* buffer, const std::size_
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, library_colors().text_dim);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, k_control_rounding);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.0f, 3.0f});
+    // As tall as the buttons it shares a row with.
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {8.0f, (k_small_height - ImGui::GetFontSize()) * 0.5f});
     ImGui::SetNextItemWidth(width);
     const auto submitted = ImGui::InputTextWithHint(id, render::localization::tr(hint), buffer, size,
                                                     flags | ImGuiInputTextFlags_EnterReturnsTrue);
@@ -373,7 +344,6 @@ bool hint_input(const char* id, const char* hint, char* buffer, const std::size_
 
 bool styled_button(const char* label, const ImVec2 size, const bool accent)
 {
-#ifdef VESTA_ASTRAL_MENU
     const auto& palette = ui::astral::widgets::get().pal;
     const auto fill = accent ? palette.accent : palette.frame;
     ImGui::PushStyleColor(ImGuiCol_Button, fill);
@@ -382,12 +352,9 @@ bool styled_button(const char* label, const ImVec2 size, const bool accent)
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, accent ? palette.accent_end : palette.frame_active);
     ImGui::PushStyleColor(ImGuiCol_Text, accent ? readable_ink(fill) : palette.text_soft);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-#endif
     const bool pressed = ImGui::Button(label, size);
-#ifdef VESTA_ASTRAL_MENU
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(4);
-#endif
     return pressed;
 }
 
@@ -426,7 +393,7 @@ int action_menu(const char* id, const std::span<const menu_action> actions)
     auto fill = mix(library_colors().panel, library_colors().hover, hover_t);
     fill = mix(fill, ImVec4{library_colors().accent.x, library_colors().accent.y, library_colors().accent.z, 0.16f}, std::max(held_t, focus_t));
     draw->AddRectFilled(button_min + ImVec2{1.0f, 1.0f}, button_max - ImVec2{1.0f, 1.0f},
-                        packed(dimmed(fill, dim)), 1.0f);
+                        packed(dimmed(fill, dim)), k_control_rounding - 1.0f);
     draw->AddRect(button_min, button_max, packed(dimmed(mix(library_colors().border, library_colors().accent, 0.30f + emphasis * 0.70f), dim)), k_control_rounding,
                   0, 1.0f);
     draw_glyph(draw, glyph::more, (button_min + button_max) * 0.5f,

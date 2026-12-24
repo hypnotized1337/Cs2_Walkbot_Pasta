@@ -1,6 +1,6 @@
 # Raw widget audit (Step 1)
 
-Interactive raw ImGui calls in the legacy page sources were checked. Shared page controls remain in their existing helpers; the custom page interactions below now use the shared library interaction helpers, which use Astral button styling and retain the legacy ImGui behavior when `VESTA_ASTRAL_MENU` is disabled; invisible hit regions preserve their original item bounds and behavior.
+Interactive raw ImGui calls in the legacy page sources were checked. Shared page controls remain in their existing helpers; the custom page interactions below now use the shared library interaction helpers, which use Astral button styling; invisible hit regions preserve their original item bounds and behavior.
 
 ## Routed through shared helpers
 

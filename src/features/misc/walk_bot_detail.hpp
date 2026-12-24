@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <string>
 #include <utility>
 #include <vector>
 #include <algorithm>
@@ -25,6 +26,9 @@ constexpr float k_sample_spacing = 12.0f;  // path resolution
 constexpr float k_steer_lookahead = 56.0f; // how far ahead along the path the feet aim
 constexpr float k_look_ahead = 170.0f;     // how far ahead along the path the eyes aim
 constexpr float k_fillet = 28.0f;          // how far from a corner the rounding starts
+
+// The bare name of the loaded map ("de_mirage"), empty while there is none.
+[[nodiscard]] std::string current_map();
 
 [[nodiscard]] inline float distance_2d(const foundation::vec3& a, const foundation::vec3& b) noexcept
 {

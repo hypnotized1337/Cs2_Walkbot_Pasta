@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <diagnostics/rate_gate.hpp>
 #include <foundation/math/vector.hpp>
+#include <game/state/entities.hpp>
 #include <render/draw.hpp>
 #include <simulation/nav_mesh.hpp>
 
@@ -136,6 +137,7 @@ private:
         float pitch{};
         float urgency{}; // check: 0 a far corner (slow, calm hand) .. 1 right at it (quick)
         int part{};      // fight: the config::combat_profile::aim_part bit of `point`
+        foundation::vec3 velocity{}; // fight: how `point` moves against the eye, zero without prediction
     };
 
     // ---- reading the game
@@ -170,6 +172,11 @@ private:
     void handle_rear(const player_state& player, const combat_plan& plan, clock::time_point now);
     // Draws the weapon the knife feature put away once the engagement is over.
     void restore_knife_weapon(clock::time_point now);
+    // A fight needs a gun that can shoot: draws one when something else is in hand and reloads an empty one.
+    void ready_weapon(const player_state& player, clock::time_point now);
+    void press_reload(clock::time_point now);
+    // The hitboxes the autofire may shoot at this tick.
+    [[nodiscard]] int fire_parts(int aimed_part, int allowed_parts, clock::time_point now);
     // Instead of staring along the route: now and then a look at a spot an enemy could come from.
     [[nodiscard]] gaze check_corners(const simulation::nav_graph& graph, const player_state& player, const gaze& along,
                                      clock::time_point now);
@@ -186,6 +193,8 @@ private:
     [[nodiscard]] bool plan_recording(const simulation::nav_graph& graph, const player_state& player);
     void install_path(std::shared_ptr<const path> route, const foundation::vec3& destination);
     void reset_route();
+    // Everything that watches one route's progress. Movement worker only.
+    void clear_route_watch();
     [[nodiscard]] float route_length(const std::vector<step>& steps, const foundation::vec3& start) const;
 
     // ---- moving (walk_bot_drive.cpp)
@@ -200,7 +209,11 @@ private:
     [[nodiscard]] bool set_control(owned_control& control, bool pressed);
     void bind_controls();
     void gate_movement(bool enabled);
+    // Lets go of the movement keys but keeps the player's own keys gated: a pause of the walk, not its end.
+    void release_movement();
     void release_keys();
+    // The walk was interrupted (a fight, a menu, the player) and goes on now: time spent away is not being stuck.
+    void resume_after_pause(clock::time_point now);
     void stop_walking();
     void reset_state();
     void tap_key(std::uint16_t key);
@@ -210,6 +223,7 @@ private:
     [[nodiscard]] bool buy_holds_movement(const player_state& player) const;
     void release_tapped_key(bool now_anyway);
     void tap_attack(clock::time_point now);
+    void release_attack(clock::time_point now);
 
     // ---- view (walk_bot_view.cpp)
     void look(const player_state& player, const gaze& target, bool blocked, clock::time_point now);
@@ -224,14 +238,14 @@ private:
     void refresh_auto_switch_latches();
     void latch_auto_switch_dry(std::uintptr_t weapon, std::uint32_t type, int clip, const char* reason,
                                int candidate_clip = -1, bool candidate_reloading = false);
-    void note_auto_switch(clock::time_point now, std::uintptr_t weapon, std::uint32_t type, int clip,
-                          int candidate_clip = -1, bool candidate_reloading = false);
+    void note_auto_switch(clock::time_point now, std::uintptr_t weapon);
     void reset_auto_switch_engagement(clock::time_point now);
     [[nodiscard]] bool auto_switch_engaged(clock::time_point now) const;
     void log_auto_switch(const char* reason, std::uintptr_t weapon, std::uint32_t type, int clip,
                          const std::string& candidate, const std::string& result, int candidate_clip = -1,
                          bool candidate_reloading = false);
-    void record(const player_state& player, clock::time_point now);
+    void record(const player_state& player);
+    void finish_recording();
     void load_recordings(const std::string& map, int team);
     void note_idle(std::uint32_t reason);
 
@@ -268,6 +282,7 @@ private:
     bool m_knife_restore{};
     std::uint16_t m_knife_restore_key{'1'};
     clock::time_point m_knife_restore_at{};
+    int m_knife_restore_attempts{};
     // Per enemy, where it was first observed and whether it has moved since. A target that moved at any point is
     // never treated as AFK for the knife; the record is refreshed when the pawn respawns or is missing for a while.
     struct knife_watch
@@ -294,6 +309,8 @@ private:
     // Rear defense: the enemy it has latched, so the turn does not end as soon as the view reaches it.
     std::uintptr_t m_rear_target{};
     clock::time_point m_rear_next_switch{};
+    clock::time_point m_draw_next{};
+    int m_draw_attempts{};
     bool m_scope_wanted{};
     scope_state m_scope_state{scope_state::idle};
     std::uintptr_t m_scope_target{}; // the enemy the scope was put up for
@@ -315,6 +332,8 @@ private:
     clock::time_point m_off_path_since{};
     clock::time_point m_stuck_since{};
     int m_stuck_stage{};
+    foundation::vec3 m_stuck_jump_at{};  // where the last stuck jump was tried
+    clock::time_point m_last_walk_tick{}; // the last tick the route was actually driven
     int m_replans_here{};
     foundation::vec3 m_stuck_at{};
     clock::time_point m_stuck_jump_until{};
@@ -338,6 +357,9 @@ private:
     obstacle m_obstacle{};
     std::uintptr_t m_noted_obstacle{};                                    // the last one written to the journal
     std::unordered_map<std::uintptr_t, clock::time_point> m_used_doors{}; // doors opened, when
+    std::uintptr_t m_blocked_by{}; // the obstacle being dealt with, and since when
+    clock::time_point m_blocked_since{};
+    std::unordered_map<std::uintptr_t, clock::time_point> m_ignored_obstacles{}; // would not open or break, when
 
     std::atomic<foundation::vec3> m_render_obstacle{}; // the obstacle's centre for drawing, zero when none
     clock::time_point m_next_obstacle_scan{};
@@ -366,6 +388,8 @@ private:
     bool m_view_holding{};
     std::uintptr_t m_view_target{}; // what the aimbot held when the view was taken
     float m_noise_phase{};
+    walk_logic::recoil_follow m_recoil_follow{};
+    foundation::vec3 m_aim_punch{}; // the last one read; the game rewrites it while it is being copied
     float m_rest_pitch{4.0f};
 
     // Fighting.
@@ -378,6 +402,14 @@ private:
     int m_fight_aim_hitbox{-1};
     int m_fight_aim_candidate{-1};
     clock::time_point m_fight_seen_at{};
+    // How long the fight has gone without a shot from a weapon that could have fired.
+    std::uintptr_t m_quiet_target{};
+    std::int32_t m_quiet_shots{-1};
+    clock::time_point m_quiet_since{};
+    // Prediction: the fight target's motion, and when its newest world sample arrived.
+    walk_logic::target_motion m_motion{};
+    std::shared_ptr<const std::vector<game::player_snapshot>> m_motion_world{};
+    clock::time_point m_motion_at{};
     std::uintptr_t m_fight_react_target{}; // the enemy being registered before the fight starts
     clock::time_point m_fight_react_until{};
     clock::time_point m_react_until{};
@@ -455,6 +487,12 @@ private:
     clock::time_point m_auto_switch_owner_grace_until{};
     int m_auto_switch_attempts{};
     std::uintptr_t m_auto_switch_nudged{};
+    // The main weapon a switch left behind. It is drawn again (and reloaded) once nobody is around.
+    std::uintptr_t m_auto_switch_home{};
+    std::uint32_t m_auto_switch_home_type{};
+    std::uint16_t m_auto_switch_home_slot{};
+    int m_auto_switch_home_attempts{};
+    clock::time_point m_auto_switch_engaged_at{};
     bool m_auto_switch_stand_down{};
     bool m_auto_switch_both_dry_logged{};
 

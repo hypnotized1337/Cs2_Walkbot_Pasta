@@ -53,13 +53,15 @@ void sparkle(ImDrawList& draw, const ImVec2 center, const float radius, const Im
     draw.AddConvexPolyFilled(horizontal, 4, color);
 }
 
-void header_decoration(ImDrawList& draw, const ImVec2 origin, const ImVec2 size)
+// `quiet` is where the title text ends and `tabs` where the glyphs begin: the stars live only between
+// the two, so none of them reads as a stray mark on a letter or an icon.
+void header_decoration(ImDrawList& draw, const ImVec2 origin, const ImVec2 size, const float quiet, const float tabs)
 {
     const auto time = static_cast<float>(ImGui::GetTime());
     draw.PushClipRect(origin, origin + size, true);
     // Three size layers: dust, small stars and the few big sparkles the reference puts between them. Every value is a
     // hash of the index, so the field is the same every launch and never clumps or flickers between frames.
-    constexpr int k_star_count = 84;
+    constexpr int k_star_count = 48;
     for (int i = 0; i < k_star_count; ++i)
     {
         const auto layer = i % 3;
@@ -73,7 +75,9 @@ void header_decoration(ImDrawList& draw, const ImVec2 origin, const ImVec2 size)
         const auto twinkle = 0.60f + 0.40f * std::sin(time * 1.35f + star_hash(i, 6) * 6.2831853f);
         // Fade at both edges so the wrap back to the left never pops.
         const auto edge = std::clamp(std::min(x, size.x - x) / 16.0f, 0.0f, 1.0f);
-        const auto alpha = (layer == 0 ? 132.0f : layer == 1 ? 178.0f : 214.0f) * twinkle * edge;
+        const auto alpha = (layer == 0 ? 84.0f : layer == 1 ? 112.0f : 136.0f) * twinkle * edge *
+                           std::clamp((x - quiet) / 24.0f, 0.0f, 1.0f) *
+                           std::clamp((tabs - x) / 40.0f, 0.0f, 1.0f);
         if (alpha < 12.0f)
             continue;
         const auto center = origin + ImVec2{x, y};
@@ -113,34 +117,62 @@ void menu_t::draw_astral(float display_width, float display_height)
     const auto saved_style = ImGui::GetStyle();
     astral::widgets::set_accent(accent, accent);
     ImGui::GetStyle() = saved_style;
-    const auto dark_accent = ImVec4{accent.x * 0.62f, accent.y * 0.62f, accent.z * 0.62f, 1};
-    draw->AddRectFilled(min, {max.x, min.y + k_header_height}, packed(accent), 6.0f, ImDrawFlags_RoundCornersTop);
+    // Both ends are darkened: the title and tab glyphs are white, and the default accent is too pale to carry them.
+    const auto shade = [&](const float amount) {
+        return packed(ImVec4{accent.x * amount, accent.y * amount, accent.z * amount, 1.0f});
+    };
     const auto vertex_start = draw->VtxBuffer.Size;
     draw->AddRectFilled(min, {max.x, min.y + k_header_height}, IM_COL32_WHITE, 6.0f, ImDrawFlags_RoundCornersTop);
     ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, vertex_start, draw->VtxBuffer.Size,
-                                                 min, {max.x, min.y}, packed(accent), packed(dark_accent));
-    header_decoration(*draw, min, {k_menu_width, k_header_height});
-
+                                                 min, {max.x, min.y}, shade(0.56f), shade(0.30f));
     ImGui::PushFont(astral::widgets::get().fonts.bold, 17.5f);
-    draw->AddText(min + ImVec2{17, 17}, IM_COL32_WHITE, k_menu_product_name);
+    // Where the player is, in words: the tabs are glyphs only, and a finder jump can land on any page and subtab.
+    {
+        const auto& fonts = astral::widgets::get().fonts;
+        auto place = std::string{render::localization::tr(k_page_names[m_page])};
+        const auto subtab = page_subtab(m_page, m_weapon_group, m_visual_group, m_misc_group);
+        if (!subtab.empty())
+            place.append(" \xE2\x80\xBA ").append(render::localization::tr(subtab));
+        const auto left = min.x + 17.0f + ImGui::CalcTextSize(k_menu_product_name).x + 14.0f;
+        const auto text_end = left - min.x + astral::draw::text_width(fonts.regular, 14.0f, place.c_str());
+        header_decoration(*draw, min, {k_menu_width, k_header_height}, text_end + 8.0f, 400.0f);
+        draw->AddText(min + ImVec2{17, 17}, IM_COL32_WHITE, k_menu_product_name);
+        draw->PushClipRect({left, min.y}, {min.x + 420.0f, min.y + k_header_height}, true);
+        draw->AddText(fonts.regular, 14.0f, {left, min.y + 19.5f}, IM_COL32(255, 255, 255, 190), place.c_str());
+        draw->PopClipRect();
+    }
     ImGui::SetCursorPos({0, 0});
     ImGui::InvisibleButton("##header_drag", {420, k_header_height});
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
-        ImGui::SetWindowPos(min + ImGui::GetIO().MouseDelta);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        ImGui::SetWindowPos(initial_menu_layout_position(display_width, display_height));
+    else if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+    {
+        // The header is the only handle, so a piece of it always stays on screen to drag the menu back by.
+        constexpr auto k_grip = 120.0f;
+        const auto* viewport = ImGui::GetMainViewport();
+        const auto work_min = viewport->WorkPos;
+        const auto work_max = viewport->WorkPos + viewport->WorkSize;
+        const auto wanted = min + ImGui::GetIO().MouseDelta;
+        ImGui::SetWindowPos({std::clamp(wanted.x, work_min.x - 420.0f + k_grip,
+                                        std::max(work_min.x, work_max.x - k_grip)),
+                             std::clamp(wanted.y, work_min.y, std::max(work_min.y, work_max.y - k_header_height))});
+    }
 
-    static constexpr const char* labels[]{"Aimbot", "Triggerbot", "Visuals", "Walk Bot", "Automation", "Misc", "Configs"};
+    const auto select_page = [this](const int page) {
+        if (m_page == page)
+            return;
+        m_page = page;
+        reset_content_animation();
+    };
     static constexpr astral::icon_id icons[]{astral::icon_id::mouse, astral::icon_id::crosshair, astral::icon_id::eye,
         astral::icon_id::person, astral::icon_id::lightning, astral::icon_id::gear, astral::icon_id::code};
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < k_page_count; ++i)
     {
         ImGui::PushID(i);
         const ImVec2 center{min.x + 446.0f + i * 52.0f, min.y + 25.0f};
         ImGui::SetCursorScreenPos(center - ImVec2{22, 20});
-        if (ImGui::InvisibleButton(labels[i], {44, 40}) && m_page != i)
-        {
-            m_page = i;
-            reset_content_animation();
-        }
+        if (ImGui::InvisibleButton(k_page_names[i], {44, 40}))
+            select_page(i);
         const auto hover = ImGui::IsItemHovered();
         auto* storage = ImGui::GetStateStorage();
         const auto id = ImGui::GetID("selected");
@@ -170,7 +202,7 @@ void menu_t::draw_astral(float display_width, float display_height)
         if (hover)
         {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("%s", render::localization::tr(labels[i]));
+            ImGui::SetTooltip("%s  (Ctrl+%d)", render::localization::tr(k_page_names[i]), i + 1);
         }
         ImGui::PopID();
     }
@@ -193,6 +225,18 @@ void menu_t::draw_astral(float display_width, float display_height)
             open_finder();
     }
 
+    // Page keys stay out of the way of anything that owns the keyboard: a text field, the finder, or a bind waiting for
+    // its key, which must receive the digit instead of losing it to a page switch.
+    if (io.KeyCtrl && !io.KeyAlt && !io.WantTextInput && !m_finder_open && g_listening_key == nullptr)
+    {
+        for (int i = 0; i < k_page_count; ++i)
+            if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + i), false))
+                select_page(i);
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+            select_page((m_page + (io.KeyShift ? k_page_count - 1 : 1)) % k_page_count);
+    }
+
+    g_footer_hint = nullptr;
     const auto content_height = k_menu_surface_height - k_header_height - k_footer_height;
     // Capped at one 60 Hz frame. A page switch is exactly when the first frame of a heavy page (Aimbot, Triggerbot) runs
     // long, and letting that one frame advance a fifth of the animation made the pop jump on those pages while the light
@@ -206,9 +250,6 @@ void menu_t::draw_astral(float display_width, float display_height)
     const auto content_vtx_from = content_draw->VtxBuffer.Size;
     ImGui::PushID(m_page);
     control_index::begin_page(k_page_names[m_page], page_subtab(m_page, m_weapon_group, m_visual_group, m_misc_group));
-    if (m_page == 4)
-        draw_astral_automation();
-    else
     {
         // Layout stays in place while shared helpers use the Astral presentation.
         push_menu_font(render::fonts().menu_source_18);
@@ -218,6 +259,7 @@ void menu_t::draw_astral(float display_width, float display_height)
         case 1: draw_triggerbot(); break;
         case 2: draw_visuals(); break;
         case 3: draw_walk_bot(); break;
+        case 4: draw_automation(); break;
         case 5: draw_misc(); break;
         case 6: draw_configs(); break;
         }
@@ -284,7 +326,7 @@ void menu_t::draw_astral(float display_width, float display_height)
         }
     }
 
-    draw->AddLine({min.x + 12, max.y - k_footer_height}, {max.x - 12, max.y - k_footer_height}, IM_COL32(40, 40, 40, 255));
+    draw->AddLine({min.x + 12, max.y - k_footer_height}, {max.x - 12, max.y - k_footer_height}, packed(k_border_light));
     // Footer identity strip: a plain disc stands in for a portrait, the name is bold and the role suffix muted, as in
     // the reference bar. The search glyph comes from the icon atlas like the tab icons.
     const auto footer_center = max.y - k_footer_height * 0.5f;
@@ -300,6 +342,14 @@ void menu_t::draw_astral(float display_width, float display_height)
     // Search control: the finder's field grows out of this glyph and carries it along, so the bar has one widget in
     // that corner instead of a field floating in a popup over the menu.
     draw_finder_field();
+    // Between the name and the search glyph: how to use the control under the pointer, or how to get around.
+    const auto* hint = render::localization::tr(g_footer_hint != nullptr ? g_footer_hint
+                                                                         : "Ctrl+F to search, Ctrl+Tab for the next page");
+    const auto role_right = name_right + astral::draw::text_width(footer_fonts.regular, 12.0f, k_menu_user_role);
+    draw->PushClipRect({role_right + 18.0f, max.y - k_footer_height}, {m_finder_icon_min.x - 4.0f, max.y}, true);
+    astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, role_right + 18.0f, footer_center,
+                                    packed(k_text_muted), hint);
+    draw->PopClipRect();
 
     ImGui::SetCursorPos({0, 0});
     ImGui::Dummy({0, 0});

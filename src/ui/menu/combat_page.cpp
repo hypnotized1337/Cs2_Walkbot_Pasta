@@ -15,16 +15,18 @@ void menu_t::begin_combat_page(bool triggerbot)
     {
         if (i)
             ImGui::SameLine(0.0f, 8.0f);
-        if (tab_button(groups[i], m_weapon_group == i - 1) && m_weapon_group != i - 1)
+        // The dot marks the groups that no longer follow Global, so an override is visible without opening every tab.
+        const auto overridden = i > 0 && !config::combat_settings.overrides[i - 1].use_global;
+        if (tab_button(groups[i], m_weapon_group == i - 1, overridden) && m_weapon_group != i - 1)
         {
             m_weapon_group = i - 1;
             reset_subtab_animation();
         }
     }
 
-    ImGui::SetCursorPos({14.0f, 42.0f});
+    ImGui::SetCursorPos({14.0f, 44.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-    ImGui::BeginChild(triggerbot ? "##trigger_cards" : "##aim_cards", {772.0f, 548.0f}, false);
+    ImGui::BeginChild(triggerbot ? "##trigger_cards" : "##aim_cards", {772.0f, 536.0f}, false);
     begin_cards(triggerbot ? "##trigger_grid" : "##aim_grid");
 }
 

@@ -184,60 +184,13 @@ void menu_t::draw()
     const auto menu_scale = current_menu_scale(display.x, display.y);
     const auto transform_origin = menu_transform_origin(display.x, display.y);
     const menu_render_scope render_scope{display, transform_origin, menu_scale};
-#if defined(VESTA_ASTRAL_MENU)
     const astral_style_scope style_scope;
-#endif
     if (menu_open)
     {
-#if defined(VESTA_ASTRAL_MENU)
         draw_astral(display.x, display.y);
         push_menu_font(render::fonts().menu_regular_12);
         draw_visual_editor();
         ImGui::PopFont();
-#else
-        const auto initial_position = initial_menu_layout_position(display.x, display.y);
-        ImGui::SetNextWindowPos(initial_position, ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize({k_menu_width, k_menu_height}, ImGuiCond_Always);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 4.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 10.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, k_text_main);
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4{0, 0, 0, 0});
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, k_border_light);
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, k_text_muted);
-        ImGui::Begin("##vesta_native_menu", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground |
-                         ImGuiWindowFlags_NoSavedSettings);
-
-        const auto min = ImGui::GetWindowPos();
-        const auto max = ImVec2{min.x + k_menu_width, min.y + k_menu_height};
-        g_menu_min = min;
-        g_menu_max = max;
-        auto* draw = ImGui::GetWindowDrawList();
-        // Source Ring(): nearly black outside, warm-grey edge, then the window fill. No drop shadow: the source window
-        // is a flat panel and the outer ring is what separates it from the game.
-        draw->AddRectFilled(min, max, packed(k_outline_dark), 8.0f);
-        draw->AddRectFilled(min + ImVec2{1.0f, 1.0f}, max - ImVec2{1.0f, 1.0f}, packed(k_border), 7.0f);
-        draw->AddRectFilled(min + ImVec2{2.0f, 2.0f}, max - ImVec2{2.0f, 2.0f}, packed(k_bg_base), 6.0f);
-
-        // One source hairline separates the title/tab row from the page. The group boxes repeat it under their titles.
-        draw->AddLine({min.x + 6.0f, min.y + 30.0f}, {max.x - 6.0f, min.y + 30.0f}, packed(k_line), 1.0f);
-
-        push_menu_font(render::fonts().menu_source_18);
-        draw_top_bar();
-        draw_content();
-        ImGui::PopFont();
-
-        ImGui::End();
-
-        push_menu_font(render::fonts().menu_regular_12);
-        draw_visual_editor();
-        ImGui::PopFont();
-        ImGui::PopStyleColor(4);
-        ImGui::PopStyleVar(5);
-#endif
     }
 
     if (guide_visible)
@@ -247,66 +200,6 @@ void menu_t::draw()
         ImGui::PopFont();
     }
     scale_menu_draw_lists(transform_origin, menu_scale);
-}
-
-void menu_t::draw_top_bar()
-{
-    // The shell is deliberately close to the source: a wordmark at the left, muted lowercase sections at the right,
-    // and a single active underline. No navigation rail, icons or logo plate.
-    const auto min = ImGui::GetWindowPos();
-    auto* draw = ImGui::GetWindowDrawList();
-
-    draw->AddText({min.x + 12.0f, min.y + 5.0f}, packed(k_text_main), "PASTA");
-    const auto wordmark_width = ImGui::CalcTextSize("PASTA").x;
-    draw->AddText({min.x + 12.0f + wordmark_width + 5.0f, min.y + 5.0f}, packed(k_text_muted), "(retard)");
-
-    // Stable IDs use the translation keys; English is shown in the source's lowercase style, other languages use the
-    // existing localized labels. This keeps both the source look and the old localization behaviour intact.
-    static constexpr const char* label_keys[]{"Aimbot", "Triggerbot", "Visuals", "Walk Bot", "Automation", "Misc", "Configs"};
-    static constexpr const char* english_labels[]{"aimbot", "triggerbot", "visuals", "walk bot", "automation", "misc", "configs"};
-    constexpr int tab_count = static_cast<int>(std::size(label_keys));
-    const auto english = render::localization::current() == render::localization::id::en;
-    const auto tab_text = [&](const int index) {
-        return english ? english_labels[index] : render::localization::tr(label_keys[index]);
-    };
-    std::array<float, tab_count> tab_x{};
-    constexpr auto tab_gap = 14.0f;
-    auto right = k_menu_width - 12.0f;
-    for (int i = tab_count - 1; i >= 0; --i)
-    {
-        const auto width = ImGui::CalcTextSize(tab_text(i)).x;
-        right -= width;
-        tab_x[static_cast<std::size_t>(i)] = right;
-        right -= tab_gap;
-    }
-
-    for (int i = 0; i < tab_count; ++i)
-    {
-        const auto active = m_page == i;
-        const auto* label = tab_text(i);
-        const auto width = ImGui::CalcTextSize(label).x;
-        ImGui::SetCursorScreenPos({min.x + tab_x[static_cast<std::size_t>(i)] - 5.0f, min.y + 3.0f});
-        ImGui::PushID(i);
-        ImGui::InvisibleButton(label_keys[i], {width + 10.0f, 26.0f});
-        const auto clicked = ImGui::IsItemClicked();
-        const auto hovered = ImGui::IsItemHovered();
-        pointer_cursor_if_hovered();
-        if (clicked && !active)
-        {
-            m_page = i;
-            reset_content_animation();
-        }
-        ImGui::PopID();
-
-        const auto ink = active ? k_text_main : hovered ? k_text_main : k_text_muted;
-        draw->AddText({min.x + tab_x[static_cast<std::size_t>(i)], min.y + 5.0f}, packed(ink), label);
-        if (active)
-        {
-            draw->AddLine({min.x + tab_x[static_cast<std::size_t>(i)] - 1.0f, min.y + 28.0f},
-                          {min.x + tab_x[static_cast<std::size_t>(i)] + width + 1.0f, min.y + 28.0f},
-                          packed(k_text_main), 1.5f);
-        }
-    }
 }
 
 void menu_t::index_pages()
@@ -367,11 +260,6 @@ void menu_t::index_pages()
     set_subtab(page, subtab);
     ImGui::PushID(4096 + page * 32 + subtab);
     control_index::begin_page(k_page_names[page], page_subtab(page, m_weapon_group, m_visual_group, m_misc_group));
-#if defined(VESTA_ASTRAL_MENU)
-    if (page == 4)
-        draw_astral_automation();
-    else
-#endif
     {
         push_menu_font(render::fonts().menu_source_18);
         switch (page)
@@ -397,35 +285,5 @@ void menu_t::index_pages()
     m_weapon_group = saved_weapon;
     m_visual_group = saved_visual;
     m_misc_group = saved_misc;
-}
-
-void menu_t::draw_content()
-{
-    if (!m_index_warmed)
-        index_pages();
-    ImGui::SetCursorPos({0.0f, 32.0f});
-    ImGui::BeginChild("##content", {k_menu_width, k_menu_height - 32.0f}, false, ImGuiWindowFlags_NoScrollbar);
-    m_content_animation = std::min(1.0f, m_content_animation + ImGui::GetIO().DeltaTime / 0.14f);
-    const auto t = 1.0f - std::pow(1.0f - m_content_animation, 3.0f);
-    ImGui::SetCursorPosY((1.0f - t) * 4.0f);
-
-    control_index::begin_page(k_page_names[m_page], page_subtab(m_page, m_weapon_group, m_visual_group, m_misc_group));
-    if (m_page == 0)
-        draw_aimbot();
-    else if (m_page == 1)
-        draw_triggerbot();
-    else if (m_page == 2)
-        draw_visuals();
-    else if (m_page == 3)
-        draw_walk_bot();
-    else if (m_page == 4)
-        draw_automation();
-    else if (m_page == 5)
-        draw_misc();
-    else
-        draw_configs();
-    control_index::end_page();
-
-    ImGui::EndChild();
 }
 } // namespace ui
