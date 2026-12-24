@@ -39,6 +39,9 @@ constexpr auto k_return_retry = std::chrono::milliseconds(250);
 constexpr auto k_return_log_interval = std::chrono::seconds(1);
 constexpr auto k_owner_grace = std::chrono::milliseconds(500);
 constexpr int k_switch_attempts = 2;
+constexpr auto k_calm = std::chrono::milliseconds(700); // without an enemy before the main weapon is drawn again
+constexpr int k_home_attempts = 3;
+constexpr int k_home_window_changes = 3; // slot changes in the shared rolling window that still hold it back
 
 [[nodiscard]] int clip_of(const std::uintptr_t weapon)
 {
@@ -52,6 +55,16 @@ constexpr int k_switch_attempts = 2;
     if (!weapon)
         return false;
     return game::bound_memory().process.load<bool>(weapon + SCHEMA("C_CSWeaponBase", "m_bInReload"_id));
+}
+
+// Rounds left outside the magazine; -1 when the field cannot be read, which counts as "some".
+[[nodiscard]] int reserve_of(const std::uintptr_t weapon)
+{
+    const auto offset = SCHEMA("C_BasePlayerWeapon", "m_pReserveAmmo"_id);
+    if (!weapon || offset <= 0)
+        return -1;
+    const auto rounds = game::bound_memory().process.load<std::int32_t>(weapon + offset);
+    return rounds >= 0 && rounds < 1000 ? rounds : -1;
 }
 
 [[nodiscard]] bool is_primary_type(const std::uint32_t type) noexcept
@@ -196,13 +209,8 @@ void walk_bot_t::refresh_auto_switch_latches()
         m_auto_switch_nudged = 0;
 }
 
-void walk_bot_t::note_auto_switch(const clock::time_point now, const std::uintptr_t weapon, const std::uint32_t type,
-                                  const int clip, const int candidate_clip, const bool candidate_reloading)
+void walk_bot_t::note_auto_switch(const clock::time_point now, const std::uintptr_t weapon)
 {
-    (void)type;
-    (void)clip;
-    (void)candidate_clip;
-    (void)candidate_reloading;
     // Every verified slot change starts the ordinary switch cooldown, including the switch back. The shared observer
     // counts the change against both limits regardless of which automation caused it.
     m_auto_switch_next_attempt = now + k_switch_interval;
@@ -278,6 +286,9 @@ void walk_bot_t::release_auto_weapon_switch(const bool reset_latches, const bool
     }
 
     m_auto_switch_nudged = 0;
+    m_auto_switch_home = 0;
+    m_auto_switch_home_attempts = 0;
+    m_auto_switch_engaged_at = {};
     m_auto_switch_stand_down = false;
     m_auto_switch_both_dry_logged = false;
     m_auto_switch_next_attempt = {};
@@ -294,12 +305,17 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
 
     if (!cfg.enabled)
     {
+        m_auto_switch_home = 0;
         if (m_auto_switch_phase != auto_switch_phase::idle || auto_bonus().auto_switch_active())
             release_auto_weapon_switch(false, false);
         return;
     }
 
     refresh_auto_switch_latches();
+    const auto fighting = auto_switch_engaged(now);
+    if (fighting)
+        m_auto_switch_engaged_at = now;
+    const auto calm = !fighting && now - m_auto_switch_engaged_at > k_calm;
 
     const auto current_weapon = game::local_player().weapon();
     const auto current_type = game::local_player().weapon_type();
@@ -435,7 +451,16 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
                     log_auto_switch("verified", active, type, active_clip,
                                     weapon_text(m_auto_switch_target, m_auto_switch_target_slot, "target"),
                                     "candidate in hand with ammo", active_clip, active_reloading);
-                    note_auto_switch(now, active, type, active_clip, active_clip, active_reloading);
+                    note_auto_switch(now, active);
+                    // The gun that ran dry stays holstered and empty. Remember it, whatever ends this sequence: without
+                    // that the bot played on with the pistol until that was empty too.
+                    if (cfg.switch_back_ms > 0 && is_primary_type(m_auto_switch_source_type))
+                    {
+                        m_auto_switch_home = m_auto_switch_source;
+                        m_auto_switch_home_type = m_auto_switch_source_type;
+                        m_auto_switch_home_slot = m_auto_switch_source_slot;
+                        m_auto_switch_home_attempts = 0;
+                    }
                     if (m_auto_switch_stand_down)
                     {
                         log_auto_switch("keep", active, type, active_clip, "switch cap",
@@ -467,7 +492,7 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
                                 active_clip <= 0 ? "standing down; no switch back into an empty weapon"
                                                  : "standing down; candidate reloading",
                                 active_clip, active_reloading);
-                note_auto_switch(now, active, type, active_clip, active_clip, active_reloading);
+                note_auto_switch(now, active);
                 if (active_clip <= 0)
                 {
                     m_auto_switch_stand_down = true;
@@ -547,6 +572,7 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
                 log_auto_switch("lost", active, type, active_clip,
                                 weapon_text(m_auto_switch_target, m_auto_switch_target_slot, "target"),
                                 "released: the player changed weapon", active_clip, active_reloading);
+                m_auto_switch_home = 0; // the player's choice stands
                 release_auto_weapon_switch(false, false);
                 return;
             }
@@ -650,21 +676,10 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
                 release_auto_weapon_switch(false, false);
                 return;
             }
+            // An empty main weapon is fine here: nobody is around, and it only reloads in the hand.
             const auto source_clip = clip_of(m_auto_switch_source);
             const auto source_reloading = reloading_of(m_auto_switch_source);
-            if (source_clip <= 0 || source_reloading)
-            {
-                if (source_clip <= 0)
-                    latch_auto_switch_dry(m_auto_switch_source, m_auto_switch_source_type, source_clip,
-                                          "source cannot fire before switch-back", source_clip, source_reloading);
-                log_auto_switch("return_blocked", game::local_player().weapon(), game::local_player().weapon_type(),
-                                clip_of(game::local_player().weapon()),
-                                weapon_text(m_auto_switch_source, m_auto_switch_source_slot, "source"),
-                                "aborted: source cannot fire now", source_clip, source_reloading);
-                release_auto_weapon_switch(false, true);
-                return;
-            }
-            if (auto_bonus().weapon_change_stand_down(now))
+            if (auto_bonus().weapon_changes_in_window(now) >= k_home_window_changes)
             {
                 m_auto_switch_stand_down = true;
                 log_auto_switch("keep", game::local_player().weapon(), game::local_player().weapon_type(),
@@ -699,10 +714,15 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
                                 active_clip > 0 && !active_reloading ? "source in hand with ammo"
                                                                      : "source in hand but not ready",
                                 active_clip, active_reloading);
-                note_auto_switch(now, active, type, active_clip, active_clip, active_reloading);
+                note_auto_switch(now, active);
+                m_auto_switch_home = 0;
                 if (active_clip <= 0)
+                {
                     latch_auto_switch_dry(active, type, active_clip, "returned source empty", active_clip,
                                           active_reloading);
+                    if (!active_reloading)
+                        press_reload(now);
+                }
                 // A returned source that cannot fire is not a reason to jump back to the other weapon. Stop here and
                 // let this weapon reload; the latch on it clears only when the fresh read sees ammo again.
                 if (active_clip <= 0 || active_reloading)
@@ -753,9 +773,44 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
 
     if (!current_weapon || !game::rules::is_firearm(current_type))
         return;
-    if (current_clip > 0)
-        return;
+    if (m_auto_switch_home == current_weapon)
+        m_auto_switch_home = 0;
     if (now < m_auto_switch_next_attempt)
+        return;
+    if (m_auto_switch_home && calm && auto_bonus().owner() == auto_bonus_t::weapon_owner::none &&
+        auto_bonus().weapon_changes_in_window(now) < k_home_window_changes)
+    {
+        std::vector<held_weapon> carried{};
+        collect_held_firearms(carried);
+        const auto held = std::ranges::any_of(carried, [this](const held_weapon& weapon)
+                                              { return weapon.weapon == m_auto_switch_home; });
+        // Dropped, or out of ammunition for good: the weapon in hand is the better one.
+        const auto useful = held && (clip_of(m_auto_switch_home) > 0 || reserve_of(m_auto_switch_home) != 0);
+        if (!useful || ++m_auto_switch_home_attempts > k_home_attempts)
+            m_auto_switch_home = 0;
+        else if (auto_bonus().claim_auto_switch_slot())
+        {
+            auto_bonus().note_auto_switch_activity(now);
+            m_auto_switch_phase = auto_switch_phase::return_release;
+            m_auto_switch_source = m_auto_switch_home;
+            m_auto_switch_source_type = m_auto_switch_home_type;
+            m_auto_switch_source_slot = m_auto_switch_home_slot;
+            m_auto_switch_target = current_weapon;
+            m_auto_switch_target_type = current_type;
+            m_auto_switch_target_slot = 0;
+            m_auto_switch_started = now;
+            m_auto_switch_next_attempt = now + k_switch_interval;
+            features::aimbot::g_weapon_switch_hold_aim.store(true, std::memory_order_release);
+            features::aimbot::g_weapon_switch_release_ack.store(false, std::memory_order_release);
+            features::aimbot::g_weapon_switch_release_request.store(true, std::memory_order_release);
+            log_auto_switch("return", current_weapon, current_type, current_clip,
+                            weapon_text(m_auto_switch_source, m_auto_switch_source_slot, "source"),
+                            "nobody around: back to the main weapon", clip_of(m_auto_switch_source),
+                            reloading_of(m_auto_switch_source));
+            return;
+        }
+    }
+    if (current_clip > 0)
         return;
     // Auto Knife owns a live engagement. A gun that runs dry during that chase must wait until the knife is finished;
     // taking the slot back would strand the knife and leave the player with a slot key in flight.
@@ -776,6 +831,15 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
         game::bound_memory().process.load<bool>(pawn + defusing_offset))
     {
         m_auto_switch_next_attempt = now + std::chrono::milliseconds(500);
+        return;
+    }
+
+    // Changing guns is for a fight. With nobody in sight an empty gun is reloaded where it is.
+    if (!fighting && reserve_of(current_weapon) != 0)
+    {
+        if (!current_reloading)
+            press_reload(now);
+        m_auto_switch_next_attempt = now + std::chrono::milliseconds(50);
         return;
     }
 

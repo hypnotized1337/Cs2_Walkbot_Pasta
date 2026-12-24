@@ -18,7 +18,7 @@ PASTA is a Windows x64 external assist for Counter-Strike 2. It reads game memor
 | Grenades | Lineup helper with 12 maps and 1,122 lineups, plus trajectory preview with bloom, bounce points, and an endpoint. |
 | Walk Bot | Navigation-mesh routes and recordings, hunting, obstacle breaking, own aim, autofire, and the automation group. |
 | Automation | Auto Accept, Auto Rejoin, and Auto Disconnect for match flow. |
-| Misc | Game binds, language, DPI scale, interface colors, overlay widgets, performance limits, diagnostics, logs, movement, grenades, and Lua scripts. |
+| Misc | Game binds, language, DPI scale, overlay widgets, performance limits, diagnostics, logs, movement, grenades, and Lua scripts. |
 | Configs | Import, save, load, overwrite, rename, duplicate, and delete named configurations; choose the config folder. |
 | Overlays | Watermark, active binds, spectator list, and bomb information/timer. |
 
@@ -95,7 +95,6 @@ Open **Misc → Grenades**.
 
 ## Customization
 
-- **Accent color:** Misc → Overlay → Interface Colors → Accent.
 - **DPI scale:** Misc → Overlay → Interface → DPI Scale (50% to 150%).
 - **Configs:** choose a folder on the Configs page, then save, load, import, overwrite, rename, duplicate, or delete `.cfg` files. Use **Open folder** to copy a config out; there is no separate Export button.
 - **Live settings:** `Documents\PASTA\configs\current.cfg` by default. Edit it only while PASTA is closed.
@@ -122,7 +121,7 @@ src/features/     aimbot, visuals, walk bot, automation, chams, grenades
 src/game/         process access, schemas, entities, input bindings
 src/simulation/   ballistics, collision, nav mesh, penetration
 src/scripting/    Lua runtime, sandbox, trusted Web Radar
-src/ui/           Astral menu, legacy menu pages, HUD, overlay
+src/ui/           menu shell and pages, HUD, overlay
 lua/scripts/      bundled trusted Web Radar script
 docs/lua/         Lua API smoke test
 loader/           pasta_loader installer and launcher

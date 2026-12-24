@@ -1956,6 +1956,8 @@ static void to_json(json& j, const general_profile::walk_bot& w)
              {"aim_smoothing", w.aim_smoothing},
              {"aim_jitter", w.aim_jitter},
              {"aim_reaction_ms", w.aim_reaction_ms},
+             {"aim_prediction", w.aim_prediction},
+             {"aim_prediction_max_ms", w.aim_prediction_max_ms},
              {"auto_scope", w.auto_scope},
              {"autofire", w.autofire},
              {"autofire_spray", w.autofire_spray},
@@ -2038,6 +2040,9 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     w.aim_jitter = std::isfinite(w.aim_jitter) ? std::clamp(w.aim_jitter, 0.0f, 1.5f) : 0.08f;
     read_field(j, "aim_reaction_ms", w.aim_reaction_ms);
     w.aim_reaction_ms = std::clamp(w.aim_reaction_ms, 0, 500);
+    read_field(j, "aim_prediction", w.aim_prediction);
+    read_field(j, "aim_prediction_max_ms", w.aim_prediction_max_ms);
+    w.aim_prediction_max_ms = std::clamp(w.aim_prediction_max_ms, 10, 100);
     read_field(j, "auto_scope", w.auto_scope);
     read_field(j, "autofire", w.autofire);
     read_field(j, "autofire_spray", w.autofire_spray);
@@ -2209,15 +2214,6 @@ static void to_json(json& j, const general_profile& m)
              {"language", m.language},
              {"menu_scale", m.menu_scale},
              {"overlay_opacity", m.overlay_opacity},
-             {"palette", json{{"background", m.palette.background},
-                              {"panel", m.palette.panel},
-                              {"card", m.palette.card},
-                              {"popup", m.palette.popup},
-                              {"accent", m.palette.accent},
-                              {"text", m.palette.text},
-                              {"muted_text", m.palette.muted_text},
-                              {"border", m.palette.border},
-                              {"hover", m.palette.hover}}},
              {"auto_accept", m.auto_accept},
              {"auto_crouch", m.auto_crouch},
              {"m_auto_bonus", m.m_auto_bonus},
@@ -2254,19 +2250,6 @@ static void from_json(const json& j, general_profile& m)
     m.menu_scale = std::isfinite(m.menu_scale) ? std::clamp(m.menu_scale, 0.50f, 1.50f) : 1.0f;
     read_field(j, "overlay_opacity", m.overlay_opacity);
     m.overlay_opacity = std::isfinite(m.overlay_opacity) ? std::clamp(m.overlay_opacity, 0.25f, 1.0f) : 0.86f;
-    if (j.contains("palette"))
-    {
-        const auto& p = j.at("palette");
-        read_field(p, "background", m.palette.background);
-        read_field(p, "panel", m.palette.panel);
-        read_field(p, "card", m.palette.card);
-        read_field(p, "popup", m.palette.popup);
-        read_field(p, "accent", m.palette.accent);
-        read_field(p, "text", m.palette.text);
-        read_field(p, "muted_text", m.palette.muted_text);
-        read_field(p, "border", m.palette.border);
-        read_field(p, "hover", m.palette.hover);
-    }
     read_field(j, "auto_accept", m.auto_accept);
     read_field(j, "auto_crouch", m.auto_crouch);
     read_field(j, "m_auto_bonus", m.m_auto_bonus);

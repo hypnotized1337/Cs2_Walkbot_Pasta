@@ -221,6 +221,10 @@ struct general_profile
         int aim_smoothing{20};      // extra ease on the fight hand: 0 mechanical, 100 calm
         float aim_jitter{0.08f};    // micro movement of the hand while it tracks, in degrees
         int aim_reaction_ms{100};   // how long a newly seen enemy must stay in sight before the fight starts
+        // Beta: aims at where a moving enemy will be when the view gets there instead of where it was sampled, and
+        // moves the hand along with it. The lead is capped so a bad guess stays small.
+        bool aim_prediction{false};
+        int aim_prediction_max_ms{40};
         // Scopes sniper rifles (AWP, SSG 08, SCAR-20, G3SG1) while the own aim fights. One secondary-attack tap puts
         // the scope up; after a kill the knife slot (3) is selected, which leaves the scope, and the primary slot (1)
         // is drawn again for the next target.
@@ -351,19 +355,6 @@ struct general_profile
     int language{0};
     float menu_scale{1.0f};
     float overlay_opacity{0.86f};
-    struct interface_palette
-    {
-        // Insomnia-style defaults: near-black surfaces, hairline warm-grey borders and a periwinkle accent.
-        foundation::rgba background{13, 13, 13, 255};
-        foundation::rgba panel{18, 18, 18, 255};
-        foundation::rgba card{13, 13, 13, 255};
-        foundation::rgba popup{10, 11, 9, 255};
-        foundation::rgba accent{180, 180, 208, 255};
-        foundation::rgba text{199, 199, 199, 255};
-        foundation::rgba muted_text{128, 128, 130, 255};
-        foundation::rgba border{36, 34, 33, 255};
-        foundation::rgba hover{30, 32, 34, 255};
-    } palette{};
 
     bool auto_accept{true};
     // Hold the game's duck bind while the aimbot is engaged with a live target; the duck is lifted when that target

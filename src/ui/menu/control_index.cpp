@@ -26,7 +26,7 @@ constexpr alias_row k_aliases[]{
     {"Jump", "space bunny bhop hop"},
     {"Configs", "profiles settings save load config cfg preset"},
     {"FOV", "fov field of view aim cone"},
-    {"Accent", "accent colour color theme tint"},
+    {"Accent", "accent colour color tint"},
     {"DPI Scale", "scale size dpi interface ui zoom"},
     {"Chams Visible", "esp glow chams wallhack model"},
     {"Chams Occluded", "esp glow chams wallhack occluded"},

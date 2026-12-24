@@ -216,8 +216,8 @@ ImU32 threshold_color(float value, float low, float high)
     return ui::menu::detail::current_menu_scale(display.x, display.y);
 }
 
-// The HUD reads the same live palette as the menu. Nothing here is cached, so changing an interface colour or the
-// shared opacity updates the readability panels on the next frame without a restart.
+// The HUD shares the menu's fixed palette. The shared opacity is read live, so changing it updates the panels on the
+// next frame without a restart.
 [[nodiscard]] ImU32 hud_color(const foundation::rgba& color, const float opacity = 1.0f) noexcept
 {
     const auto alpha =
@@ -227,28 +227,28 @@ ImU32 threshold_color(float value, float low, float high)
 
 [[nodiscard]] ImU32 hud_accent()
 {
-    return hud_color(config::general_settings.palette.accent);
+    return hud_color(ui::menu::detail::menu_colors::accent);
 }
 
 [[nodiscard]] ImU32 hud_text()
 {
-    return hud_color(config::general_settings.palette.text);
+    return hud_color(ui::menu::detail::menu_colors::text);
 }
 
 [[nodiscard]] ImU32 hud_muted()
 {
-    return hud_color(config::general_settings.palette.muted_text);
+    return hud_color(ui::menu::detail::menu_colors::muted_text);
 }
 
 [[nodiscard]] ImU32 hud_border()
 {
-    return hud_color(config::general_settings.palette.border);
+    return hud_color(ui::menu::detail::menu_colors::border);
 }
 
 // The menu's card headers use a light hairline, separate from the darker outer border.
 [[nodiscard]] ImU32 hud_line()
 {
-    return hud_color(config::general_settings.palette.text, 0.90f);
+    return hud_color(ui::menu::detail::menu_colors::text, 0.90f);
 }
 
 [[nodiscard]] float hud_opacity()

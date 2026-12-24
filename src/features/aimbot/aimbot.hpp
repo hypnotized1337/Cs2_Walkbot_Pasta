@@ -5,6 +5,7 @@
 #include <simulation/seed_timing.hpp>
 #include <config/settings.hpp>
 #include <features/aimbot/command_ring.hpp>
+#include <features/aimbot/spray_gate.hpp>
 #include <features/aimbot/trigger_debug.hpp>
 #include <diagnostics/rate_gate.hpp>
 #include <array>
@@ -60,6 +61,8 @@ inline std::atomic<std::int64_t> g_walk_autofire_aim_at{0};
 // valid is false when the fight hand is not steering (turn camera off, view blocked/foreign, aim pause).
 inline std::atomic<float> g_walk_autofire_aim_error{999.0f};
 inline std::atomic<float> g_walk_autofire_aim_delta{0.0f};
+// How many degrees the aimed hitbox covers at its distance: inside that the crosshair is on it, whatever the limits say.
+inline std::atomic<float> g_walk_autofire_aim_size{0.0f};
 inline std::atomic<int> g_walk_autofire_aim_px_x{0};
 inline std::atomic<int> g_walk_autofire_aim_px_y{0};
 inline std::atomic<bool> g_walk_autofire_aim_valid{false};
@@ -76,8 +79,10 @@ inline void publish_walk_autofire_parts(const int parts) noexcept
 }
 
 inline void publish_walk_autofire_aim(const bool valid, const float error_degrees, const float delta_degrees,
-                                      const int pixels_x, const int pixels_y) noexcept
+                                      const int pixels_x, const int pixels_y,
+                                      const float size_degrees) noexcept
 {
+    g_walk_autofire_aim_size.store(size_degrees, std::memory_order_relaxed);
     g_walk_autofire_aim_error.store(error_degrees, std::memory_order_relaxed);
     g_walk_autofire_aim_delta.store(delta_degrees, std::memory_order_relaxed);
     g_walk_autofire_aim_px_x.store(pixels_x, std::memory_order_relaxed);
@@ -428,9 +433,11 @@ private:
     };
     spray_state m_spray_state{spray_state::idle};
     std::uintptr_t m_spray_weapon{};
-    // When the current lock first came inside the start error. The spray waits out the settle window from here, and
-    // clears it every tick the lock is absent so a passing lock cannot accumulate settle time.
-    std::chrono::steady_clock::time_point m_spray_lock_since{};
+    spray_gate m_spray_gate{};
+    // The last time the held trigger was seen to shoot, or could not have.
+    std::int32_t m_spray_shots{-1};
+    std::chrono::steady_clock::time_point m_spray_shot_at{};
+    std::chrono::steady_clock::time_point m_spray_press_after{}; // a press the game missed is sent again after this
     // Opt-in spray diagnostics. A row is captured at the start of the next combat tick, so it describes the tick
     // that just ran; the file is written when the spray releases.
     struct spray_log_row

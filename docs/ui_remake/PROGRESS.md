@@ -45,12 +45,12 @@ in the existing menu draw-list transform. The legacy menu is retained behind one
 Reconfigure the isolated test checkout before building (new source files were added):
 
 ```text
-cmake --preset debug-local -DVESTA_ASTRAL_MENU=ON
+cmake --preset debug-local
 cmake --build --preset debug-local --target vesta -- -m
 ```
 
 Use the existing Visual Studio CMake path from `AGENTS.md` if `cmake` is not on PATH.
-For the unchanged legacy menu, reconfigure with `-DVESTA_ASTRAL_MENU=OFF` and rebuild.
+The legacy menu and its `VESTA_ASTRAL_MENU` option have since been removed; this is the only menu.
 Use the UI-remake build with `%TEMP%\vesta`; do not replace an installed production binary.
 
 ### Verification and required owner feedback

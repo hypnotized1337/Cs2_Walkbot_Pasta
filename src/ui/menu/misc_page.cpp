@@ -156,7 +156,7 @@ void draw_general_tab()
 void draw_overlay_tab()
 {
     auto& p = config::general_settings;
-    card_in_column("interface", "INTERFACE", 3, 0,
+    card_in_column("interface", "INTERFACE", 2, 0,
                    [&]
                    {
                        static constexpr const char* languages[]{"English", "Русский"};
@@ -170,31 +170,6 @@ void draw_overlay_tab()
                        int dpi_index = static_cast<int>(std::distance(dpi_scales.begin(), closest_scale));
                        select_row("DPI Scale", dpi_index, dpi_labels);
                        p.menu_scale = dpi_scales[std::clamp(dpi_index, 0, static_cast<int>(dpi_scales.size()) - 1)];
-                       settings_popup_row("Interface Colors", 3,
-                                          [&]
-                                          {
-                                              settings_popup_row("Typography", 2,
-                                                                 [&]
-                                                                 {
-                                                                     color_row("Primary Text", p.palette.text);
-                                                                     color_row("Muted Text", p.palette.muted_text);
-                                                                 });
-                                              settings_popup_row("Surfaces", 4,
-                                                                 [&]
-                                                                 {
-                                                                     color_row("Menu Background", p.palette.background);
-                                                                     color_row("Controls", p.palette.panel);
-                                                                     color_row("Containers", p.palette.card);
-                                                                     color_row("Popups", p.palette.popup);
-                                                                 });
-                                              settings_popup_row("Interaction", 3,
-                                                                 [&]
-                                                                 {
-                                                                     color_row("Accent", p.palette.accent);
-                                                                     color_row("Hover", p.palette.hover);
-                                                                     color_row("Borders", p.palette.border);
-                                                                 });
-                                          });
                    });
     card_in_column("engine", "ENGINE", 4, 1,
                    [&]
@@ -408,9 +383,9 @@ void menu_t::draw_misc()
         return;
     }
 
-    ImGui::SetCursorPos({14.0f, 42.0f});
+    ImGui::SetCursorPos({14.0f, 44.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-    ImGui::BeginChild("##misc_cards", {772.0f, 548.0f}, false);
+    ImGui::BeginChild("##misc_cards", {772.0f, 536.0f}, false);
     begin_cards("##misc_grid");
     tab_pages[std::clamp(m_misc_group, 0, static_cast<int>(std::size(tab_pages)) - 1)]();
     end_cards();

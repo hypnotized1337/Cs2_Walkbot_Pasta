@@ -3,10 +3,8 @@
 #include <ui/menu/geometry.hpp>
 #include <render/text/localization.hpp>
 #include <imgui_internal.h>
-#if defined(VESTA_ASTRAL_MENU)
 #include <ui/astral/widgets.hpp>
 #include <ui/astral/draw.hpp>
-#endif
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <algorithm>
@@ -88,28 +86,31 @@ inline ImVec4 k_border{36.0f / 255.0f, 34.0f / 255.0f, 33.0f / 255.0f, 1.0f};
 
 inline ImVec4 k_border_light{58.0f / 255.0f, 58.0f / 255.0f, 62.0f / 255.0f, 1.0f};
 
-// The source frame is a three-layer ring: an almost-black outside, a warm-grey edge, then the window fill.
-inline ImVec4 k_outline_dark{3.0f / 255.0f, 2.0f / 255.0f, 2.0f / 255.0f, 1.0f};
-
-inline ImVec4 k_line{180.0f / 255.0f, 180.0f / 255.0f, 185.0f / 255.0f, 1.0f};
-
 inline constexpr float k_menu_width = 800.0f;
 
-// 800x630 is the source's 524x412 at 1.5x, including the 30px title/tab strip. The page containers below subtract the
-// strip so they end eight pixels above the bottom of the shell.
-inline constexpr float k_menu_height = 630.0f;
-
-#if defined(VESTA_ASTRAL_MENU)
 inline constexpr float k_menu_surface_height = 674.0f;
-#else
-inline constexpr float k_menu_surface_height = k_menu_height;
-#endif
 
 [[nodiscard]] ImVec4 menu_color(const render::draw::rgba color);
 
+// The one menu look. It is a constant, not a setting: palettes stored by older configs are ignored on load.
+namespace menu_colors
+{
+inline constexpr foundation::rgba background{50, 50, 58, 235};
+inline constexpr foundation::rgba panel{42, 42, 50, 179};
+inline constexpr foundation::rgba card{28, 28, 39, 153};
+inline constexpr foundation::rgba popup{26, 26, 34, 255};
+inline constexpr foundation::rgba accent{180, 180, 208, 255};
+inline constexpr foundation::rgba text{248, 248, 242, 255};
+inline constexpr foundation::rgba muted_text{161, 161, 170, 255};
+inline constexpr foundation::rgba border{255, 255, 255, 15};
+inline constexpr foundation::rgba hover{255, 255, 255, 20};
+} // namespace menu_colors
+
 void synchronize_menu_palette();
 
-#if defined(VESTA_ASTRAL_MENU)
+// ImGui binds Ctrl+Tab to its own window switcher, which would open over the menu's page shortcut. Needs a context.
+void disable_imgui_window_switcher();
+
 class astral_style_scope
 {
 public:
@@ -120,7 +121,6 @@ public:
 private:
     ImGuiStyle m_saved;
 };
-#endif
 
 
 [[nodiscard]] float current_menu_scale(const float display_width, const float display_height);
@@ -498,15 +498,10 @@ float animate_state(std::unordered_map<ImGuiID, float>& animations, ImGuiID id, 
 
 float animate_selection(ImGuiID id, bool active);
 
-void spring_to(float& position, float& velocity, float target);
-
 void pointer_cursor_if_hovered();
 
 void soft_shadow(ImDrawList* draw, ImVec2 min, ImVec2 max, float rounding, ImVec2 offset, float spread, ImVec4 tint,
                  float strength);
-
-void add_vertical_gradient_rounded(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 top, ImU32 bottom, float rounding,
-                                   ImDrawFlags corners);
 
 void draw_popup_surface(ImDrawList* draw, ImVec2 min, ImVec2 max, float rounding);
 
@@ -515,12 +510,20 @@ void add_linear_gradient_rounded(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32
 
 void push_menu_font(render::draw::font* font);
 
-std::size_t utf8_decode(const char* begin, const char* end, unsigned int& out);
-
-void draw_section_title(ImDrawList* draw, ImVec2 position, float line_end_x, std::string_view title,
-                        bool uppercase = false);
-
 void begin_row(const char* label, float control_width);
+
+// What the pointer did to a row's label this frame. Call right after begin_row, with the same control width: the label
+// then acts for the small control at the row's right edge, and the layout cursor is handed back untouched.
+enum class row_label_action
+{
+    none,
+    primary,  // left click: toggle, or open the settings when the row has no switch
+    secondary // right click: open the row's settings
+};
+[[nodiscard]] row_label_action row_label_area(float control_width);
+
+// Usage hint for the control under the pointer (English key). The footer shows it and clears it every frame.
+inline const char* g_footer_hint{};
 
 void clipped_row_text(const std::string_view text, const ImVec4 color = k_text_muted);
 
@@ -575,11 +578,7 @@ void slider_row_impl(const char* label, value_t& value, value_t minimum, value_t
         end_row();
         return;
     }
-#if defined(VESTA_ASTRAL_MENU)
     const auto control_width = ImGui::GetContentRegionAvail().x;
-#else
-    constexpr auto control_width = 130.0f;
-#endif
     begin_row(label, control_width);
     const auto id = ImGui::GetID("##slider");
     const auto range = static_cast<double>(maximum) - static_cast<double>(minimum);
@@ -623,30 +622,18 @@ void slider_row_impl(const char* label, value_t& value, value_t minimum, value_t
     const auto item_max = ImGui::GetItemRectMax();
     const auto actual_width = std::max(1.0f, item_max.x - item_min.x);
     // Source Slider(): a seven-pixel bar at 1x (ten at 1.5x) with its value centred over it and no thumb.
-#if defined(VESTA_ASTRAL_MENU)
-    const auto track_y = item_min.y + 16.0f;
+    // Clear of the label's descenders: any higher and the track reads as an underline of the text above it.
+    const auto track_y = item_min.y + 19.0f;
     const auto track_a = ImVec2{item_min.x, track_y};
     const auto track_b = ImVec2{item_max.x, track_y + 3.0f};
-#else
-    const auto track_a = ImVec2{item_min.x, item_min.y + 7.0f};
-    const auto track_b = ImVec2{item_max.x, item_min.y + 17.0f};
-#endif
     const auto track_width = std::max(1.0f, track_b.x - track_a.x);
-#if defined(VESTA_ASTRAL_MENU)
     const auto text_x = item_max.x - text_size.x;
-#else
-    const auto text_x = item_min.x + (actual_width - text_size.x) * 0.5f;
-#endif
     const auto value_rect = ImRect{{text_x - 5.0f, item_min.y + 1.0f},
-                                   {text_x + text_size.x + 5.0f, item_min.y + 19.0f}};
-#if defined(VESTA_ASTRAL_MENU)
+                                   {text_x + text_size.x + 5.0f, item_min.y + 17.0f}};
     const auto disabled = (GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled) != 0;
     if (disabled && g_slider_edit.id == id)
         g_slider_edit = {};
     const auto value_hovered = !disabled && value_rect.Contains(ImGui::GetIO().MousePos);
-#else
-    const auto value_hovered = value_rect.Contains(ImGui::GetIO().MousePos);
-#endif
     const auto active = ImGui::IsItemActive();
     auto& drag = g_slider_drags[id];
 
@@ -662,6 +649,16 @@ void slider_row_impl(const char* label, value_t& value, value_t minimum, value_t
     }
 
     const auto editing = g_slider_edit.id == id;
+    // Ctrl+wheel moves one step, for values a drag cannot land on. ImGui never scrolls a window while Ctrl is held, so
+    // the page stays put.
+    const auto slider_hovered = ImGui::IsItemHovered();
+    if (slider_hovered && !editing)
+    {
+        g_footer_hint = "Double-click the value to type, Ctrl+wheel to step";
+        const auto wheel = ImGui::GetIO().MouseWheel;
+        if (ImGui::GetIO().KeyCtrl && wheel != 0.0f)
+            assign(static_cast<double>(value) + (wheel > 0.0f ? quantum : -quantum));
+    }
     if (active && ImGui::IsItemActivated())
     {
         drag.pressed_on_value = value_hovered;
@@ -704,43 +701,27 @@ void slider_row_impl(const char* label, value_t& value, value_t minimum, value_t
     shown = active && drag.dragging ? target : approach(shown, target, 0.10f);
 
     auto* draw = ImGui::GetWindowDrawList();
-#if defined(VESTA_ASTRAL_MENU)
     const auto& palette = astral::widgets::get().pal;
     draw->AddRectFilled(track_a, track_b, packed(palette.frame), 1.5f);
     if (shown > 0.0001f)
     {
         const ImVec2 fill_max{track_a.x + actual_width * shown, track_b.y};
-        auto glow = palette.accent;
-        glow.w *= g_widget_alpha * ImGui::GetStyle().Alpha;
-        astral::draw::glow(draw, track_a, fill_max, 1.5f, astral::draw::col(glow, 0.20f), 6.0f);
         astral::draw::rect_gradient(draw, track_a, fill_max, packed(palette.accent), packed(palette.accent_end), 1.5f, ImDrawFlags_None, true);
     }
+    const auto knob = astral::widgets::animate(id, "slider_knob", (slider_hovered || active) ? 1.0f : 0.0f, 16.0f, 0.0f);
+    if (knob > 0.01f)
+        draw->AddCircleFilled({track_a.x + actual_width * shown, track_y + 1.5f}, 4.5f * knob, packed(palette.text), 20);
     const auto* translated = render::localization::tr(label);
-    ImGui::RenderTextEllipsis(draw, item_min, {text_x - 12.0f, item_min.y + text_size.y}, text_x - 12.0f,
+    ImGui::RenderTextEllipsis(draw, item_min, {text_x - 12.0f, item_min.y + text_size.y + 4.0f}, text_x - 12.0f,
                              translated, ImGui::FindRenderedTextEnd(translated), nullptr);
     if (!editing)
         draw->AddText({text_x, item_min.y}, packed(palette.text_soft), value_text);
-#else
-    draw->AddRectFilled(track_a, track_b, packed(k_outline_dark));
-    draw->AddRectFilled(track_a + ImVec2{1.0f, 1.0f}, track_b - ImVec2{1.0f, 1.0f}, packed(k_bg_panel));
-    const auto x = track_a.x + track_width * shown;
-    draw->AddRectFilled(track_a + ImVec2{1.0f, 1.0f}, {std::max(track_a.x + 1.0f, x), track_b.y - 1.0f},
-                        packed(k_accent));
-    draw->AddRect(track_a, track_b, packed(k_border), 0.0f, 0, 1.0f);
-    if (!editing)
-        draw->AddText({text_x, item_min.y + 2.0f}, packed(k_text_main), value_text);
-
-#endif
 
     if (editing)
     {
         g_slider_edit.last_seen_frame = GImGui->FrameCount;
         const auto editor_width = std::clamp(text_size.x + 18.0f, 52.0f, actual_width);
-#if defined(VESTA_ASTRAL_MENU)
         ImGui::SetCursorScreenPos({item_max.x - editor_width, item_min.y});
-#else
-        ImGui::SetCursorScreenPos({item_min.x + (actual_width - editor_width) * 0.5f, item_min.y});
-#endif
         ImGui::PushStyleColor(ImGuiCol_FrameBg, k_bg_panel);
         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, k_bg_hover);
         ImGui::PushStyleColor(ImGuiCol_FrameBgActive, k_bg_hover);
@@ -907,18 +888,11 @@ void card_in_column(const char* id, const char* title, int rows, int column, cal
 
 void card(const char* id, const char* title, int rows, callback_ref callback);
 
-bool tab_button(const char* label, bool active);
+// A muted line under the cards placed so far: says why a page has nothing more to show.
+void cards_note(const char* text);
 
-ImVec2 svg_point(ImVec2 center, float x, float y);
-
-void svg_segment(ImDrawList* draw, ImVec2 from, ImVec2 to, ImU32 color, float thickness = 1.65f);
-
-void svg_polyline(ImDrawList* draw, std::span<const ImVec2> points, ImU32 color, bool closed = false,
-                  float thickness = 1.65f);
-
-void draw_nav_icon(ImDrawList* draw, int icon, ImVec2 center, ImU32 color);
-
-bool nav_button(const char* label, bool active, int icon, float width = 200.0f, float alpha = 1.0f);
+// `marked` puts a dot on the tab: its page holds something that differs from the default.
+bool tab_button(const char* label, bool active, bool marked = false);
 
 void begin_cards(const char* id);
 

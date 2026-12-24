@@ -23,6 +23,8 @@ namespace
 {
 constexpr float k_knee_height = 26.0f; // above a stair step, below a crouch-jump ledge
 constexpr foundation::vec3 k_hull_half{15.0f, 15.0f, 8.0f};
+constexpr auto k_obstacle_patience{std::chrono::seconds(8)}; // at one door or breakable before giving up on it
+constexpr auto k_obstacle_ignored{std::chrono::seconds(30)};
 } // namespace
 
 // The steering point: a fixed distance ahead along the line, pulled closer while a player-sized box moving there at
@@ -100,7 +102,11 @@ walk_bot_t::gaze walk_bot_t::drive(const simulation::nav_graph& graph, const pat
 
     const auto* pending = action_index < route.size() ? &route[action_index] : nullptr;
     const auto approach = pending ? distance_2d(player.origin, pending->position) : 0.0f;
-    const bool engaged = pending && (approach < 48.0f || m_action_index == action_index || player.on_ladder ||
+    // Being on a ladder starts a ladder crossing, not whatever comes next: brushing a ladder on the way must not start
+    // a jump that is still a room away.
+    const bool climbing = pending && player.on_ladder && approach < 96.0f &&
+                          (pending->act == action::ladder_up || pending->act == action::ladder_down);
+    const bool engaged = pending && (approach < 48.0f || m_action_index == action_index || climbing ||
                                      progress >= pending->distance - 4.0f);
     const auto finish_action = [&]
     {
@@ -197,6 +203,9 @@ walk_bot_t::gaze walk_bot_t::drive(const simulation::nav_graph& graph, const pat
             m_action_index = action_index;
             m_action_started = now;
             m_ladder_exit_since = {};
+            // The previous ladder's peak may lie above this one, which would read as a climb that never rises.
+            m_ladder_peak_z = player.origin.z;
+            m_ladder_rising_at = now;
         }
         view.how = gaze::mode::fixed_pitch;
         // Across the ladder (to its left as seen climbing) and how far the player is off its centre line.
@@ -239,8 +248,10 @@ walk_bot_t::gaze walk_bot_t::drive(const simulation::nav_graph& graph, const pat
                 view.point = pending->goal + flat_direction(pending->goal - player.origin) * 100.0f;
                 view.pitch = 0.0f;
                 const auto exiting_for = now - m_ladder_exit_since;
-                if (player.on_ladder && exiting_for > std::chrono::milliseconds(300) &&
-                    exiting_for < std::chrono::milliseconds(360))
+                // Again every 900 ms: one missed press must not leave the player hanging until the crossing times out.
+                const auto into_try = exiting_for % std::chrono::milliseconds(900);
+                if (player.on_ladder && into_try > std::chrono::milliseconds(300) &&
+                    into_try < std::chrono::milliseconds(360))
                     jump = true;
                 if (!player.on_ground && exiting_for > std::chrono::milliseconds(300))
                     duck = true;
@@ -338,7 +349,24 @@ walk_bot_t::gaze walk_bot_t::drive(const simulation::nav_graph& graph, const pat
         (!(pending && engaged) || (m_obstacle.type == obstacle::kind::breakable && player.on_ground)))
     {
         const bool door = m_obstacle.type == obstacle::kind::door;
-        if (m_obstacle.distance < (door ? 110.0f : 220.0f))
+        const bool dealing = m_obstacle.distance < (door ? 110.0f : 220.0f);
+        if (dealing && m_blocked_by != m_obstacle.entity)
+        {
+            m_blocked_by = m_obstacle.entity;
+            m_blocked_since = now;
+        }
+        if (dealing && now - m_blocked_since > k_obstacle_patience)
+        {
+            // It will not open or break (locked, bulletproof, out of reach). Waiting on it counts as "not stuck", so
+            // without a limit the bot stood here for good. Ignored for a while, the stuck watch finds another way.
+            m_ignored_obstacles[m_obstacle.entity] = now;
+            m_obstacle = {};
+            m_blocked_by = 0;
+            m_render_obstacle.store(foundation::vec3{}, std::memory_order_release);
+            diagnostics::emit(diagnostics::event::walkbot_obstacle, diagnostics::severity::warning,
+                              diagnostics::code_domain::mode, 24u);
+        }
+        else if (dealing)
         {
             view.how = gaze::mode::aim;
             view.point = m_obstacle.center;
@@ -369,11 +397,6 @@ walk_bot_t::gaze walk_bot_t::drive(const simulation::nav_graph& graph, const pat
             if (door && m_obstacle.distance < 48.0f)
                 wish = {};
         }
-    }
-    if (m_attack_down && now >= m_attack_release)
-    {
-        (void)platform::windows::bound_input().pointer(0, 0, platform::windows::pointer_action::primary_up);
-        m_attack_down = false;
     }
 
     press_towards(wish, player.view.y);
@@ -415,6 +438,12 @@ void walk_bot_t::watch_progress(const simulation::nav_graph& graph, const path& 
     if (player.on_ladder || m_action_index != static_cast<std::size_t>(-1))
     {
         m_stuck_since = {};
+        // Hanging on a ladder the route does not use (walked into it): nothing else gets the player off it.
+        if (m_action_index == static_cast<std::size_t>(-1) && still_for > std::chrono::seconds(2))
+        {
+            m_stuck_jump_until = now + std::chrono::milliseconds(760);
+            m_headway.reset();
+        }
         return;
     }
     const auto progress = m_progress.load(std::memory_order_acquire);
@@ -443,6 +472,10 @@ void walk_bot_t::watch_progress(const simulation::nav_graph& graph, const path& 
         }
     }
 
+    // Clear of the last snag: the next one gets its own jump instead of losing its crossing at once.
+    if (m_stuck_stage > 0 && distance_2d(player.origin, m_stuck_jump_at) > 160.0f)
+        m_stuck_stage = 0;
+
     // Slow, or moving without getting anywhere for 1.5 s.
     const bool slow = flat(player.velocity).length() < 35.0f || still_for > std::chrono::milliseconds(1500);
     if (!pressing || !slow || !player.on_ground)
@@ -461,6 +494,7 @@ void walk_bot_t::watch_progress(const simulation::nav_graph& graph, const path& 
     {
         // One crouch jump to get over what blocks the feet.
         m_stuck_stage = 1;
+        m_stuck_jump_at = player.origin;
         m_stuck_since = now;
         m_stuck_jump_until = now + std::chrono::milliseconds(760);
         m_headway.reset();
@@ -510,7 +544,10 @@ void walk_bot_t::scan_obstacles(const path& route, const player_state& player, c
     // broken glass and vents drop out by themselves); the general entity catalogue does not reach most map props.
     const auto interactive = simulation::interactive_entities();
     if (!interactive)
+    {
+        m_render_obstacle.store(foundation::vec3{}, std::memory_order_release);
         return;
+    }
     // The next stretch of the line is the same for every door and breakable, so it is sampled once (lazily, once an
     // entity is near enough to be tested) instead of twice per sample per entity.
     constexpr int k_line_samples = 15;
@@ -526,6 +563,9 @@ void walk_bot_t::scan_obstacles(const path& route, const player_state& player, c
             if (const auto used = m_used_doors.find(entity.entity);
                 used != m_used_doors.end() && now - used->second < std::chrono::seconds(4))
                 continue; // just opened: walk through, do not press again
+        if (const auto ignored = m_ignored_obstacles.find(entity.entity);
+            ignored != m_ignored_obstacles.end() && now - ignored->second < k_obstacle_ignored)
+            continue;
         const auto origin = entity.origin;
         if (!std::isfinite(origin.x) || origin.distance(player.origin) > 420.0f)
             continue;
@@ -616,8 +656,10 @@ void walk_bot_t::scan_obstacles(const path& route, const player_state& player, c
     }
     m_render_obstacle.store(m_obstacle.type == obstacle::kind::none ? foundation::vec3{} : m_obstacle.center,
                             std::memory_order_release);
+    if (m_obstacle.type == obstacle::kind::none)
+        m_blocked_by = 0;
     // Journal: walkbot.obstacle code 3 a door, 4 a breakable across the way (1 use pressed, 2 attack pressed; 21 stuck:
-    // crouch jump, 22 stuck: crossing left out).
+    // crouch jump, 22 stuck: crossing left out, 24 a door or breakable given up on).
     if (m_obstacle.type != obstacle::kind::none && m_obstacle.entity != m_noted_obstacle)
     {
         m_noted_obstacle = m_obstacle.entity;
@@ -693,10 +735,30 @@ void walk_bot_t::gate_movement(const bool enabled)
     m_gated_keys = std::move(keys);
 }
 
-void walk_bot_t::release_keys()
+void walk_bot_t::release_movement()
 {
     for (auto* control : {&m_forward, &m_back, &m_left, &m_right, &m_duck, &m_jump})
         (void)set_control(*control, false);
+}
+
+void walk_bot_t::resume_after_pause(const clock::time_point now)
+{
+    const auto away = now - std::exchange(m_last_walk_tick, now);
+    if (away < std::chrono::milliseconds(150))
+        return;
+    m_headway.reset();
+    m_stuck_since = {};
+    m_off_path_since = {};
+    m_blocked_by = 0;
+    // A crossing keeps its state (the player may already be over the gap) but not the time spent away from it, which
+    // used to run out its limit and ban a perfectly good crossing after every longer fight.
+    m_action_started += away;
+    m_ladder_rising_at = now;
+}
+
+void walk_bot_t::release_keys()
+{
+    release_movement();
     (void)set_secondary_control(m_knife_attack, false);
     if (m_attack_down)
     {
@@ -721,6 +783,7 @@ void walk_bot_t::stop_walking()
 // no other thread touches the route or input state.
 void walk_bot_t::reset_state()
 {
+    finish_recording();
     release_auto_weapon_switch(true);
     auto_bonus().set_auto_knife_active(false);
     (void)set_scope_control(false);
@@ -739,6 +802,7 @@ void walk_bot_t::reset_state()
     m_knife_release = {};
     m_knife_restore = false;
     m_knife_restore_at = {};
+    m_knife_restore_attempts = 0;
     {
         std::scoped_lock lock(m_knife_watch_mutex);
         m_knife_watch.clear();
@@ -746,6 +810,8 @@ void walk_bot_t::reset_state()
     m_knife_attack = {};
     m_rear_target = 0;
     m_rear_next_switch = {};
+    m_draw_next = {};
+    m_draw_attempts = 0;
     m_player_until = {};
 
     m_action_index = static_cast<std::size_t>(-1);
@@ -755,6 +821,10 @@ void walk_bot_t::reset_state()
     m_left_ground = false;
     m_banned.clear();
     m_used_doors.clear();
+    m_ignored_obstacles.clear();
+    m_blocked_by = 0;
+    m_blocked_since = {};
+    m_last_walk_tick = {};
     m_obstacle = {};
     m_noted_obstacle = 0;
     m_render_obstacle.store(foundation::vec3{}, std::memory_order_release);
@@ -767,6 +837,7 @@ void walk_bot_t::reset_state()
     m_stuck_since = {};
     m_stuck_stage = 0;
     m_stuck_at = {};
+    m_stuck_jump_at = {};
     m_stuck_jump_until = {};
     m_replans_here = 0;
     m_headway.reset();
@@ -804,7 +875,6 @@ void walk_bot_t::reset_state()
     m_buy_waiting_menu = false;
     m_buy_first_key = {};
 
-    m_recording_active = false;
     m_record_key_was_down = true; // require a fresh press, even if the key was held through the reset
     m_recording = {};
     m_recordings_map.clear();
@@ -818,6 +888,10 @@ void walk_bot_t::reset_state()
     m_fight_aim_hitbox = -1;
     m_fight_aim_candidate = -1;
     m_fight_seen_at = {};
+    m_quiet_target = 0;
+    m_motion.reset();
+    m_motion_world.reset();
+    m_recoil_follow.reset();
     m_fight_react_target = 0;
     m_fight_react_until = {};
     m_react_until = {};
@@ -870,7 +944,6 @@ void walk_bot_t::reset_state()
         m_has_destination = false;
         m_walking = false;
     }
-
 }
 
 // A key press held for a few frames like a finger would. A press and release in the same instant can fall between two
@@ -893,6 +966,14 @@ void walk_bot_t::release_tapped_key(const bool now_anyway)
         (void)platform::windows::bound_input().key(m_tapped_key, false);
         m_tapped_key = 0;
     }
+}
+
+void walk_bot_t::release_attack(const clock::time_point now)
+{
+    if (!m_attack_down || now < m_attack_release)
+        return;
+    (void)platform::windows::bound_input().pointer(0, 0, platform::windows::pointer_action::primary_up);
+    m_attack_down = false;
 }
 
 void walk_bot_t::tap_attack(const clock::time_point now)

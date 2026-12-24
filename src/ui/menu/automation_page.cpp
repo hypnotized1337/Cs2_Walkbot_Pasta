@@ -15,7 +15,7 @@ void menu_t::draw_automation()
 
     ImGui::SetCursorPos({14.0f, 12.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
-    ImGui::BeginChild("##automation_cards", {772.0f, 578.0f}, false);
+    ImGui::BeginChild("##automation_cards", {772.0f, 568.0f}, false);
     begin_cards("##automation_grid");
 
     card_in_column(

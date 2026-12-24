@@ -1,5 +1,6 @@
 #include <stdafx.hpp>
 #include <features/misc/walk_bot_detail.hpp>
+#include <features/aimbot/aimbot_internal.hpp>
 #include <config/misc.hpp>
 #include <config/settings.hpp>
 #include <foundation/identity.hpp>
@@ -295,7 +296,10 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                 ++it;
         }
     };
-    update_knife_watch();
+    // Reads the game once per enemy and tick: only while something uses the record. The rear defence
+    // falls back on it when the enemy it chases with the knife is no longer the one behind.
+    if (cfg.auto_knife || cfg.auto_knife_debug || cfg.rear_defense)
+        update_knife_watch();
     // The respawn grace applies to every auto-knife selection, whether or not the AFK filter is on.
     const auto knife_grace_ready = [&](const std::uintptr_t pawn)
     {
@@ -308,6 +312,42 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
         std::scoped_lock lock(m_knife_watch_mutex);
         const auto it = m_knife_watch.find(pawn);
         return it != m_knife_watch.end() && knife_grace_ok(it->second, now) && knife_still_ok(it->second, now);
+    };
+
+    // With the trigger's smoke check on, an enemy behind smoke cannot be shot: standing there aiming at it is no fight.
+    const bool smoke_blocks =
+        cfg.autofire && snapshot->combat.get(game::local_player().weapon_type()).triggerbot.checks.smoke;
+    const auto smoked = [&](const foundation::vec3& point)
+    { return smoke_blocks && features::aimbot::line_through_smoke(player.eye, point); };
+    // The aim at a fight target: at the point itself, or with prediction at where it is by the time the view gets there.
+    const auto engage = [&](const game::player_snapshot& other, const aim_choice& aim)
+    {
+        gaze view{gaze::mode::fight, aim.point, 0.0f, 0.0f, aim.part};
+        if (cfg.aim_prediction)
+        {
+            if (m_motion_world != players || !m_motion.tracks(other.pawn))
+            {
+                const auto flags = game::bound_memory().process.load<std::uint32_t>(
+                    other.pawn + SCHEMA("C_BaseEntity", "m_fFlags"_id));
+                m_motion.observe(other.pawn, other.origin, other.velocity, (flags & 1u) != 0u, other.simulation_time);
+                m_motion_world = players;
+                m_motion_at = now;
+            }
+            // The world is sampled 64 times a second and the view shows a move about a frame after it is sent.
+            constexpr auto k_view_delay = 0.008f;
+            const auto age = std::chrono::duration<float>(now - m_motion_at).count();
+            const auto lead =
+                std::clamp(age + k_view_delay, 0.0f, static_cast<float>(cfg.aim_prediction_max_ms) * 0.001f);
+            auto moved = m_motion.displacement(lead);
+            // Nobody runs through a wall.
+            if (world.valid() && moved.length() > 0.5f)
+                if (const auto hit = world.trace_ray(aim.point, aim.point + moved); hit.hit)
+                    moved = moved * std::clamp(hit.fraction - 0.1f, 0.0f, 1.0f);
+            if (in_sight(aim.point + moved))
+                view.point = aim.point + moved;
+            view.velocity = m_motion.velocity() - player.velocity;
+        }
+        return combat_plan{combat_plan::kind::engage, view, {}};
     };
 
     const game::player_snapshot* fight = nullptr;
@@ -353,7 +393,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             continue;
         const auto offset = view_offset(player.eye, player.view, aim.point);
         const bool in_view = std::abs(offset.y) <= k_half_fov_yaw && std::abs(offset.x) <= k_half_fov_pitch;
-        if (!in_view)
+        if (!in_view || smoked(aim.point))
             continue;
         // The one nearest the crosshair, and the one already fought when it is about as near.
         auto score = std::hypot(offset.x, offset.y) + distance * 0.01f;
@@ -556,8 +596,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             // resolved (with its line-of-sight test) when this enemy won the selection, so it is reused here.
             if (!fight_aim.valid)
                 return {};
-            return {combat_plan::kind::engage,
-                    {gaze::mode::fight, fight_aim.point, 0.0f, 0.0f, fight_aim.part}, {}};
+            return engage(*fight, fight_aim);
         }
     }
     // The enemy just fought stays the target for a moment after a sight line flickers (an arm, a box edge), so the
@@ -574,13 +613,12 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                                                       cfg.aim_multipoint, cfg.aim_multipoint_config, player.eye,
                                                       player.view, in_sight, preferred_hitbox,
                                                       preferred_candidate);
-                    if (aim.valid)
+                    if (aim.valid && !smoked(aim.point))
                     {
                         m_fight_aim_pawn = other.pawn;
                         m_fight_aim_hitbox = aim.hitbox;
                         m_fight_aim_candidate = aim.candidate;
-                        return {combat_plan::kind::engage, {gaze::mode::fight, aim.point, 0.0f, 0.0f, aim.part},
-                                {}};
+                        return engage(other, aim);
                     }
                 }
     }
