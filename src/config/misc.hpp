@@ -225,6 +225,16 @@ struct general_profile
         // moves the hand along with it. The lead is capped so a bad guess stays small.
         bool aim_prediction{false};
         int aim_prediction_max_ms{40};
+        // Draws where the prediction puts the enemy being fought. Works with the prediction itself off, to judge it first.
+        enum prediction_style : int
+        {
+            prediction_skeleton = 0,
+            prediction_box = 1,
+            prediction_style_count
+        };
+        bool aim_prediction_show{false};
+        int aim_prediction_style{prediction_skeleton};
+        foundation::rgba aim_prediction_color{255, 170, 60, 230};
         // Scopes sniper rifles (AWP, SSG 08, SCAR-20, G3SG1) while the own aim fights. One secondary-attack tap puts
         // the scope up; after a kill the knife slot (3) is selected, which leaves the scope, and the primary slot (1)
         // is drawn again for the next target.

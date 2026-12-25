@@ -33,6 +33,9 @@ then the ones around it, then the bare label.
 | Multi-Point | Limbs Scale | How far out from the limb centres their points spread. |
 | (card row) | Target Prediction (Beta) | Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it. |
 | Target Prediction (Beta) | Max Lead (ms) | The furthest ahead it may aim. Lower is safer against sudden stops. |
+| Target Prediction (Beta) | Show Prediction | Draws where the enemy being fought is expected to be. Also works with the prediction itself off. |
+| Show Prediction | Style | The predicted body as a skeleton or as a box around it. |
+| Show Prediction | Color | Color of the predicted body and its label. |
 | (card row) | Autofire (Triggerbot Settings) | Fires when the bot's own aim is on a target, using the Triggerbot tab's settings. |
 | (card row) | Spray Mode (Beta) | Holds the trigger on SMGs, rifles and machine guns instead of one press per shot. |
 | Spray Mode (Beta) | Settle Before First Shot (ms) | The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair. |

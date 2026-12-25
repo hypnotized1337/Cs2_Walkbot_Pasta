@@ -1958,6 +1958,9 @@ static void to_json(json& j, const general_profile::walk_bot& w)
              {"aim_reaction_ms", w.aim_reaction_ms},
              {"aim_prediction", w.aim_prediction},
              {"aim_prediction_max_ms", w.aim_prediction_max_ms},
+             {"aim_prediction_show", w.aim_prediction_show},
+             {"aim_prediction_style", w.aim_prediction_style},
+             {"aim_prediction_color", w.aim_prediction_color},
              {"auto_scope", w.auto_scope},
              {"autofire", w.autofire},
              {"autofire_spray", w.autofire_spray},
@@ -2043,6 +2046,11 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     read_field(j, "aim_prediction", w.aim_prediction);
     read_field(j, "aim_prediction_max_ms", w.aim_prediction_max_ms);
     w.aim_prediction_max_ms = std::clamp(w.aim_prediction_max_ms, 10, 100);
+    read_field(j, "aim_prediction_show", w.aim_prediction_show);
+    read_field(j, "aim_prediction_style", w.aim_prediction_style);
+    w.aim_prediction_style =
+        std::clamp(w.aim_prediction_style, 0, general_profile::walk_bot::prediction_style_count - 1);
+    read_field(j, "aim_prediction_color", w.aim_prediction_color);
     read_field(j, "auto_scope", w.auto_scope);
     read_field(j, "autofire", w.autofire);
     read_field(j, "autofire_spray", w.autofire_spray);

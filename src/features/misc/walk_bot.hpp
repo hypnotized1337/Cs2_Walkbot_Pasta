@@ -172,6 +172,7 @@ private:
     void handle_rear(const player_state& player, const combat_plan& plan, clock::time_point now);
     // Draws the weapon the knife feature put away once the engagement is over.
     void restore_knife_weapon(clock::time_point now);
+    void draw_prediction(render::draw::draw_list& draw_list) const; // render thread
     // A fight needs a gun that can shoot: draws one when something else is in hand and reloads an empty one.
     void ready_weapon(const player_state& player, clock::time_point now);
     void press_reload(clock::time_point now);
@@ -410,6 +411,17 @@ private:
     walk_logic::target_motion m_motion{};
     std::shared_ptr<const std::vector<game::player_snapshot>> m_motion_world{};
     clock::time_point m_motion_at{};
+    // The newest prediction, for the overlay: the movement worker writes it, the render thread copies it under the lock.
+    struct prediction_view
+    {
+        std::shared_ptr<const std::vector<game::player_snapshot>> players{};
+        std::uintptr_t pawn{};
+        foundation::vec3 offset{};
+        float lead{}; // seconds
+        clock::time_point at{};
+    };
+    mutable std::mutex m_prediction_mutex{};
+    prediction_view m_prediction_view{};
     std::uintptr_t m_fight_react_target{}; // the enemy being registered before the fight starts
     clock::time_point m_fight_react_until{};
     clock::time_point m_react_until{};

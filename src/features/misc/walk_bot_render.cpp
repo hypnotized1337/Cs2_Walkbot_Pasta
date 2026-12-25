@@ -1,6 +1,7 @@
 #include <stdafx.hpp>
 #include <features/misc/walk_bot_detail.hpp>
 #include <features/multipoint_overlay.hpp>
+#include <features/prediction_overlay.hpp>
 #include <config/misc.hpp>
 #include <config/settings.hpp>
 #include <game/state/services.hpp>
@@ -13,6 +14,36 @@
 namespace features::misc
 {
 using namespace walk_detail;
+
+// The same offset the aim used, not a second estimate. The body is the one the offset was computed for.
+void walk_bot_t::draw_prediction(render::draw::draw_list& draw_list) const
+{
+    prediction_view view{};
+    {
+        std::scoped_lock lock(m_prediction_mutex);
+        view = m_prediction_view;
+    }
+    if (!view.players || clock::now() - view.at > std::chrono::milliseconds(100))
+        return; // no fight
+    const auto target = std::ranges::find(*view.players, view.pawn, &game::player_snapshot::pawn);
+    if (target == view.players->end() || !target->bones.is_valid())
+        return;
+    const auto snapshot = config::get_runtime_snapshot();
+    const auto& cfg = snapshot->general.m_walk_bot;
+    const auto& camera = game::camera();
+    const auto project = [&](const foundation::vec3& point) -> std::optional<foundation::vec2>
+    {
+        const auto screen = camera.project(point);
+        return camera.projection_valid(screen) ? std::optional{screen} : std::nullopt;
+    };
+    prediction_overlay::draw(draw_list, target->bones, view.offset, cfg.aim_prediction_style, cfg.aim_prediction_color,
+                             project);
+    // The lead is a few hundredths of a second, so the shift is small; the numbers say how small.
+    if (const auto feet = project(target->origin + view.offset - foundation::vec3{0.0f, 0.0f, 6.0f}))
+        draw_list.add_text(feet->x + 8.0f, feet->y,
+                           std::format("+{:.0f} ms  {:.1f} u", view.lead * 1000.0f, view.offset.length()),
+                           render::fonts().menu_regular_12, cfg.aim_prediction_color, render::draw::text_style::shadowed);
+}
 
 void walk_bot_t::on_render(render::draw::draw_list& draw_list)
 {
@@ -30,6 +61,9 @@ void walk_bot_t::on_render(render::draw::draw_list& draw_list)
             features::multipoint_overlay::draw(draw_list, *players, cfg.aim_hitboxes, true,
                                                cfg.aim_multipoint_config);
     }
+
+    if (cfg.aim_prediction_show)
+        draw_prediction(draw_list);
 
     // Recording: a red dot and REC in the top-left corner.
     bool recording{};
