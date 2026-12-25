@@ -8,6 +8,24 @@ namespace ui
 {
 using namespace ui::menu::detail;
 
+namespace
+{
+const char* automation_tip(const std::span<const std::string_view>, const char* label)
+{
+    struct tip
+    {
+        std::string_view label;
+        const char* text;
+    };
+    static constexpr tip tips[]{
+        {"Auto Pistol", "Hold left mouse and semi-automatic pistols keep firing as fast as they stay accurate. The walk "
+                        "bot's autofire uses it too."},
+    };
+    const auto found = std::ranges::find(tips, std::string_view{label}, &tip::label);
+    return found == std::end(tips) ? nullptr : found->text;
+}
+} // namespace
+
 void menu_t::draw_automation()
 {
     auto& p = config::general_settings;
@@ -42,6 +60,13 @@ void menu_t::draw_automation()
                                  slider_row("Random Extra Time", walk.disconnect_spread, 0, 100, "%");
                              });
         });
+
+    card_in_column("automation_weapons", "WEAPONS", 1, 1,
+                   [&]
+                   {
+                       const row_tip_scope tips{automation_tip};
+                       toggle_row("Auto Pistol", p.auto_pistol);
+                   });
 
     end_cards();
     ImGui::EndChild();

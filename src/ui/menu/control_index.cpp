@@ -36,6 +36,8 @@ constexpr alias_row k_aliases[]{
     {"Auto Weapon Switch", "weapon switch swap pick"},
     {"Aim Key", "aim aimbot key bind hold"},
     {"Auto Reload", "reload ammo magazine"},
+    {"Auto Pistol", "pistol rapid fire semi"},
+    {"Preset", "legit medium rage preset behaviour style"},
     {"Bomb Info Panel", "bomb site timers plant defuse"},
     {"Buy Menu", "buy shop purchase menu"},
     {"Center Gap", "crosshair gap spacing spread"},

@@ -370,6 +370,8 @@ struct general_profile
     // Hold the game's duck bind while the aimbot is engaged with a live target; the duck is lifted when that target
 // dies or breaks the sight line.
     bool auto_crouch{false};
+    // Semi-automatic pistols fire like automatic ones: for the player while left mouse is held, and for the walk bot.
+    bool auto_pistol{false};
     struct auto_bonus
     {
         bool enabled{false};

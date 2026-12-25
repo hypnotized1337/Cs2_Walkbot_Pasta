@@ -2224,6 +2224,7 @@ static void to_json(json& j, const general_profile& m)
              {"overlay_opacity", m.overlay_opacity},
              {"auto_accept", m.auto_accept},
              {"auto_crouch", m.auto_crouch},
+             {"auto_pistol", m.auto_pistol},
              {"m_auto_bonus", m.m_auto_bonus},
              {"obs_bypass", m.obs_bypass},
              {"limit_fps", m.limit_fps},
@@ -2260,6 +2261,7 @@ static void from_json(const json& j, general_profile& m)
     m.overlay_opacity = std::isfinite(m.overlay_opacity) ? std::clamp(m.overlay_opacity, 0.25f, 1.0f) : 0.86f;
     read_field(j, "auto_accept", m.auto_accept);
     read_field(j, "auto_crouch", m.auto_crouch);
+    read_field(j, "auto_pistol", m.auto_pistol);
     read_field(j, "m_auto_bonus", m.m_auto_bonus);
     read_field(j, "obs_bypass", m.obs_bypass);
     read_field(j, "limit_fps", m.limit_fps);

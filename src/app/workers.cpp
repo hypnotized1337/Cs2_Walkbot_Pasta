@@ -3,6 +3,7 @@
 #include <diagnostics/performance.hpp>
 #include <config/misc.hpp>
 #include <diagnostics/health.hpp>
+#include <game/state/constants.hpp>
 #include <game/state/services.hpp>
 #include <game/memory/remote_pointer.hpp>
 #include <app/context.hpp>
@@ -53,6 +54,8 @@ std::atomic<std::uint64_t> g_game_iter{0};
         (walk.aim || walk.autofire || walk.auto_scope || walk.auto_knife || walk.rear_defense))
         return true;
     if (features::aimbot::g_walk_autofire.load(std::memory_order_acquire))
+        return true;
+    if (snapshot->general.auto_pistol && game::local_player().weapon_type() == game::rules::sidearm)
         return true;
     const auto& visuals = snapshot->visual;
     const auto& misc = snapshot->general;
