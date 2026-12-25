@@ -323,7 +323,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
     const auto engage = [&](const game::player_snapshot& other, const aim_choice& aim)
     {
         gaze view{gaze::mode::fight, aim.point, 0.0f, 0.0f, aim.part};
-        if (cfg.aim_prediction)
+        if (cfg.aim_prediction || cfg.aim_prediction_show)
         {
             if (m_motion_world != players || !m_motion.tracks(other.pawn))
             {
@@ -343,9 +343,18 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             if (world.valid() && moved.length() > 0.5f)
                 if (const auto hit = world.trace_ray(aim.point, aim.point + moved); hit.hit)
                     moved = moved * std::clamp(hit.fraction - 0.1f, 0.0f, 1.0f);
-            if (in_sight(aim.point + moved))
+            if (!in_sight(aim.point + moved))
+                moved = {};
+            if (cfg.aim_prediction)
+            {
                 view.point = aim.point + moved;
-            view.velocity = m_motion.velocity() - player.velocity;
+                view.velocity = m_motion.velocity() - player.velocity;
+            }
+            if (cfg.aim_prediction_show)
+            {
+                std::scoped_lock lock(m_prediction_mutex);
+                m_prediction_view = {players, other.pawn, moved, lead, now};
+            }
         }
         return combat_plan{combat_plan::kind::engage, view, {}};
     };

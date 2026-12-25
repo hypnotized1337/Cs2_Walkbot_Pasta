@@ -620,6 +620,7 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Spray Mode (Beta)", "Режим спрея (бета)"},
         {"Target Prediction (Beta)", "Предсказание цели (бета)"},
         {"Max Lead (ms)", "Макс. упреждение (мс)"},
+        {"Show Prediction", "Показывать предсказание"},
         {"Burst Cooldown", "Пауза между очередями"},
         {"Burst Bullet Count", "Пули в очереди"},
         {"Cooldown (ms)", "Пауза (мс)"},

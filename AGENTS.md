@@ -84,6 +84,7 @@ Walk-bot invariants:
   `shared_ptr`s under the lock, then release it before drawing or planning. Keep lock scopes short.
 - `m_knife_watch_mutex` guards `m_knife_watch`. The movement worker writes it; the render eligibility overlay copies
   it under the lock. Every write and clear must lock it.
+- `m_prediction_mutex` guards `m_prediction_view` the same way (movement worker writes, prediction overlay copies).
 - `m_reset_requested` is `std::atomic<bool>`. Any thread may call `request_reset()`; only the movement worker
   consumes it, at the top of `tick()`. `match_flow` uses the same pattern.
 - `m_progress` and `m_render_obstacle` are atomics for the render thread; preserve their acquire/release pairing.

@@ -60,6 +60,10 @@ constexpr walk_tip_t k_walk_tips[]{
     {"", "Target Prediction (Beta)",
      "Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it."},
     {"Target Prediction (Beta)", "Max Lead (ms)", "The furthest ahead it may aim. Lower is safer against sudden stops."},
+    {"Target Prediction (Beta)", "Show Prediction",
+     "Draws where the enemy being fought is expected to be. Also works with the prediction itself off."},
+    {"Show Prediction", "Style", "The predicted body as a skeleton or as a box around it."},
+    {"Show Prediction", "Color", "Color of the predicted body and its label."},
 
     {"", "Autofire (Triggerbot Settings)", "Fires when the bot's own aim is on a target, using the Triggerbot tab's settings."},
     {"", "Spray Mode (Beta)", "Holds the trigger on SMGs, rifles and machine guns instead of one press per shot."},
@@ -220,9 +224,19 @@ void menu_t::draw_walk_bot()
                                             ui::menu::combat::multipoint_row(walk.aim_multipoint,
                                                                              walk.aim_multipoint_config);
                                         });
-                       toggle_popup_row("Target Prediction (Beta)", walk.aim_prediction, 1,
+                       toggle_popup_row("Target Prediction (Beta)", walk.aim_prediction, 2,
                                         [&]
-                                        { slider_row("Max Lead (ms)", walk.aim_prediction_max_ms, 10, 100); });
+                                        {
+                                            slider_row("Max Lead (ms)", walk.aim_prediction_max_ms, 10, 100);
+                                            toggle_popup_row(
+                                                "Show Prediction", walk.aim_prediction_show, 2,
+                                                [&]
+                                                {
+                                                    static constexpr const char* styles[]{"Skeleton", "Box"};
+                                                    select_row("Style", walk.aim_prediction_style, styles);
+                                                    color_row("Color", walk.aim_prediction_color);
+                                                });
+                                        });
                        toggle_row("Autofire (Triggerbot Settings)", walk.autofire);
                        // The spray is the autofire held down: with Autofire off the mode has no owner for the
                        // trigger, so its settings stay visible but the row cannot be switched on out of context.

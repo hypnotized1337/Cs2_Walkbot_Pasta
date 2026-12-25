@@ -891,6 +891,10 @@ void walk_bot_t::reset_state()
     m_quiet_target = 0;
     m_motion.reset();
     m_motion_world.reset();
+    {
+        std::scoped_lock lock(m_prediction_mutex);
+        m_prediction_view = {};
+    }
     m_recoil_follow.reset();
     m_fight_react_target = 0;
     m_fight_react_until = {};
