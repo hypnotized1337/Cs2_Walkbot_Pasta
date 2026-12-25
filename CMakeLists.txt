@@ -478,3 +478,16 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(nlohmann_json)
 target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(pasta_loader PRIVATE nlohmann_json::nlohmann_json)
+
+# README screenshots: tools/screenshots/capture.ps1 builds and runs this. It links the product's own objects (all but
+# its entry point), so the images show the real menu, and it is excluded from normal and release builds.
+add_executable(pasta_screenshots EXCLUDE_FROM_ALL
+    tools/screenshots/main.cpp
+    "$<FILTER:$<TARGET_OBJECTS:${PROJECT_NAME}>,EXCLUDE,[/\\\\]main(\\.cpp)?\\.obj$>")
+add_dependencies(pasta_screenshots ${PROJECT_NAME})
+target_include_directories(pasta_screenshots PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},INCLUDE_DIRECTORIES>)
+target_compile_definitions(pasta_screenshots PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},COMPILE_DEFINITIONS>)
+target_link_libraries(pasta_screenshots PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},LINK_LIBRARIES>)
+if(MSVC)
+    target_compile_options(pasta_screenshots PRIVATE /utf-8 /bigobj)
+endif()

@@ -245,7 +245,7 @@ void apply_preview(const std::wstring& name) {
 
     if (name == L"idle") {
         g_idle_status = L"PASTA is up to date";
-        g_idle_detail = L"Build v1.4.2.";
+        g_idle_detail = L"Build v2.1.2.";
         g_idle_notice = app::Notice::ok;
     } else if (name == L"idle-warn") {
         g_idle_status = L"Update check failed";
@@ -259,7 +259,7 @@ void apply_preview(const std::wstring& name) {
     } else if (name == L"downloading") {
         g_phase = load_phase::updating;
         g_status = L"Downloading PASTA";
-        g_detail = L"Downloading build v1.4.2.";
+        g_detail = L"Downloading build v2.1.2.";
         g_progress = 62;
     } else if (name == L"running") {
         g_phase = load_phase::running;
@@ -268,7 +268,7 @@ void apply_preview(const std::wstring& name) {
         g_progress = 44;
     } else if (name == L"running-modules") {
         g_phase = load_phase::running;
-        g_status = L"Waiting for Counter-Strike 2 to load (118s)";
+        g_status = L"Waiting for Counter-Strike 2 to load (14s)";
         g_detail = L"Checking client.dll and the other game modules.";
         g_progress = 71;
     } else if (name == L"running-long") {

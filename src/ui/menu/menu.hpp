@@ -14,6 +14,9 @@ struct entry;
 
 namespace ui
 {
+// The name in the menu footer: the single place to relabel the user. The screenshot tool swaps it for a neutral one.
+inline const char* g_menu_user_name = "retard";
+
 class menu_t
 {
 public:

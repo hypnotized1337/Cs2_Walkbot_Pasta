@@ -21,10 +21,9 @@ namespace
 constexpr float k_header_height = 50.0f;
 constexpr float k_footer_height = 32.0f;
 
-// Menu chrome identity. The footer name is the single place to relabel the signed-in user; the header reuses the
-// product name so the two can never drift apart.
+// Menu chrome identity. The footer name is ui::g_menu_user_name; the header reuses the product name so the two can
+// never drift apart.
 constexpr const char* k_menu_product_name = "PASTA";
-constexpr const char* k_menu_user_name = "retard";
 constexpr const char* k_menu_user_role = " / user";
 
 // Footer strip geometry in logical design pixels. The avatar disc is sized against the bar height (14 of 26) and the
@@ -354,8 +353,8 @@ void menu_t::draw_astral(float display_width, float display_height)
                           IM_COL32_WHITE, 32);
     const auto name_left = min.x + k_footer_inset + k_footer_avatar_radius * 2.0f + k_footer_label_gap;
     const auto name_origin = astral::draw::text_cap_centered(draw, footer_fonts.bold, 12.5f, name_left, footer_center,
-                                                             IM_COL32_WHITE, k_menu_user_name);
-    const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, k_menu_user_name);
+                                                             IM_COL32_WHITE, g_menu_user_name);
+    const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, g_menu_user_name);
     astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, name_right, footer_center,
                                     packed(k_text_muted), k_menu_user_role);
     // Search control: the finder's field grows out of this glyph and carries it along, so the bar has one widget in

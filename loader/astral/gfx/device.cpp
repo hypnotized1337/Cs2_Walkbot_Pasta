@@ -1,6 +1,7 @@
 #include "gfx/device.h"
 #include <vector>
 #include <algorithm>
+#include <cstring>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -115,13 +116,8 @@ bool Device::captureBackbuffer(const std::wstring& path) {
     for (int y = 0; y < h; ++y) {
         const uint8_t* src = (const uint8_t*)map.pData + (size_t)y * map.RowPitch;
         uint8_t* dst = pixels.data() + (size_t)(h - 1 - y) * w * 4;
-        for (int x = 0; x < w; ++x) {
-            float a = src[x * 4 + 3] / 255.f;
-            float bg = 0.86f * (1.f - a);
-            for (int c = 0; c < 3; ++c)
-                dst[x * 4 + c] = (uint8_t)(std::min)(255.f, src[x * 4 + c] + bg * 255.f);
-            dst[x * 4 + 3] = 255;
-        }
+        // Premultiplied alpha is kept, so the screenshot tool can cut the window and its shadow out cleanly.
+        std::memcpy(dst, src, (size_t)w * 4);
     }
     m_ctx->Unmap(staging, 0);
     staging->Release();
