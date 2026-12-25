@@ -21,6 +21,7 @@ struct Input {
     bool down = false;
     bool pressed = false;
     bool released = false;
+    float wheel = 0.f; // notches, up is positive
 };
 
 // The loader uses the same surface palette as the current Astral menu: the slate window and cards, the muted text

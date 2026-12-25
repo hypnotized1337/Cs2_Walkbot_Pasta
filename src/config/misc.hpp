@@ -221,10 +221,10 @@ struct general_profile
         int aim_smoothing{20};      // extra ease on the fight hand: 0 mechanical, 100 calm
         float aim_jitter{0.08f};    // micro movement of the hand while it tracks, in degrees
         int aim_reaction_ms{100};   // how long a newly seen enemy must stay in sight before the fight starts
-        // Beta: aims at where a moving enemy will be when the view gets there instead of where it was sampled, and
+        // Aims at where a moving enemy will be when the view gets there instead of where it was sampled, and
         // moves the hand along with it. The lead is capped so a bad guess stays small.
         bool aim_prediction{false};
-        int aim_prediction_max_ms{40};
+        int aim_prediction_max_ms{60};
         // Draws where the prediction puts the enemy being fought. Works with the prediction itself off, to judge it first.
         enum prediction_style : int
         {
@@ -240,7 +240,7 @@ struct general_profile
         // is drawn again for the next target.
         bool auto_scope{true};
         bool autofire{true};
-        bool autofire_spray{false}; // beta: holds the trigger on SMGs, rifles and machine guns instead of one press per shot
+        bool autofire_spray{false}; // holds the trigger on SMGs, rifles and machine guns instead of one press per shot
         bool spray_log{false};      // opt-in: writes one CSV row per spray tick to Documents\PASTA\logs
         // The spray presses only once the fight hand has held its error inside the start threshold for this long, so
         // the first bullet leaves on a settled crosshair instead of while the aim still crosses the target.
@@ -263,6 +263,10 @@ struct general_profile
         int rear_defense_smoothing{10}; // 0 snaps, 100 turns like the normal fight hand
         int rear_defense_weapon{0};     // 0 primary, 1 knife
         bool react_to_hits{true};
+        // An enemy that goes behind cover: stand and watch the spot it left. Off walks on with the route.
+        bool lost_enemy{false};
+        int lost_ms{1500};            // how long the spot stays interesting
+        bool react_to_flashes{false}; // blinded: no aiming, no shooting, a few steps back
         bool show_path{true};
         foundation::rgba path_color{120, 170, 255, 220};
         float path_thickness{2.0f};

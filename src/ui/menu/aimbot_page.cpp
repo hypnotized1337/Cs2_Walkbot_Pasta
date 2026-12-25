@@ -1,6 +1,7 @@
 #include <stdafx.hpp>
 #include <ui/menu/internal.hpp>
 #include <ui/menu/combat_widgets.hpp>
+#include <ui/menu/page_tips.hpp>
 
 namespace ui
 {
@@ -10,6 +11,7 @@ using namespace ui::menu::combat;
 void menu_t::draw_aimbot()
 {
     begin_combat_page(false);
+    const row_tip_scope tips{ui::menu::tips::aimbot};
     auto& global = config::combat_settings.global;
     if (m_weapon_group < 0)
     {

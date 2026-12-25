@@ -21,7 +21,7 @@ Walkbot,COMBAT,Head Scale,slider,misc.m_walk_bot.aim_multipoint_config.head_scal
 Walkbot,COMBAT,Body Scale,slider,misc.m_walk_bot.aim_multipoint_config.body_scale,0.50,0.05,0.95,Multi-Point popup; step 0.05,src/ui/menu/combat_widgets.cpp,150
 Walkbot,COMBAT,Limbs Scale,slider,misc.m_walk_bot.aim_multipoint_config.limb_scale,0.50,0.05,0.95,Multi-Point popup; step 0.05,src/ui/menu/combat_widgets.cpp,151
 Walkbot,COMBAT,Autofire (Triggerbot Settings),toggle,misc.m_walk_bot.autofire,true,,,,src/ui/menu/walk_bot_page.cpp,71
-Walkbot,COMBAT,Spray Mode (Beta),toggle+settings popup,misc.m_walk_bot.autofire_spray,false,,,,src/ui/menu/walk_bot_page.cpp,72-73
+Walkbot,COMBAT,Spray Mode,toggle+settings popup,misc.m_walk_bot.autofire_spray,false,,,,src/ui/menu/walk_bot_page.cpp,72-73
 Walkbot,COMBAT,Spray Log (CSV),toggle,misc.m_walk_bot.spray_log,false,,,Spray Mode popup,src/ui/menu/walk_bot_page.cpp,73
 Walkbot,COMBAT,Rear Defense,toggle+settings popup,misc.m_walk_bot.rear_defense,false,,,step 25,src/ui/menu/walk_bot_page.cpp,74-75
 Walkbot,COMBAT,Distance,slider,misc.m_walk_bot.rear_defense_distance,600.0,100.0,1500.0,Rear Defense popup; step 25,src/ui/menu/walk_bot_page.cpp,78

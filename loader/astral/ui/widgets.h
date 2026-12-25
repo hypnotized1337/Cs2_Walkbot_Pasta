@@ -11,6 +11,8 @@ bool closeButton(const char* name, const Rect& r);
 void card(const Rect& r);
 
 // Buttons mirror the menu's accent pill and secondary frame buttons. Primary buttons use the readable dark ink.
+// Text that can be clicked. The clickable area is `r`; the text is centred in its height.
+bool textLink(const char* name, const Rect& r, const char* label, AlignH align);
 bool button(const char* name, const Rect& r, const char* label, bool primary, bool enabled = true);
 
 // The round status badge shared by the update, success and failure screens, so one shape carries through them.

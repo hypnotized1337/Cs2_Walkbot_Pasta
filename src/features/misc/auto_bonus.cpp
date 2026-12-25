@@ -27,8 +27,10 @@ constexpr auto k_retry = std::chrono::milliseconds(100);
 // dry-latch check below can hold it off for longer, until the remembered weapon actually reads ammo again.
 constexpr auto k_auto_switch_hold_off = std::chrono::milliseconds(1500);
 constexpr auto k_change_window = std::chrono::seconds(5);
-constexpr int k_max_engagement_changes = 2;
-constexpr int k_max_window_changes = 3;
+// Room for a fight that ends and starts again: to the pistol, back to the main weapon, and both once more.
+constexpr int k_max_engagement_changes = 4;
+constexpr int k_max_window_changes = 6;
+constexpr int k_max_bonus_changes = 3; // a pickup tap is only a convenience and stops earlier
 constexpr auto k_skip_log_interval = std::chrono::seconds(1);
 
 [[nodiscard]] int weapon_owner_rank(const auto_bonus_t::weapon_owner owner) noexcept
@@ -232,7 +234,7 @@ bool auto_bonus_t::begin_bonus_tap()
     std::scoped_lock lock(m_automation_mutex);
     if (m_pickup_pending || !m_dry.empty() || owner() != weapon_owner::none ||
         std::chrono::steady_clock::now() < m_auto_switch_hold_until || m_change_stand_down ||
-        m_change_history.size() >= static_cast<std::size_t>(k_max_window_changes))
+        m_change_history.size() >= static_cast<std::size_t>(k_max_bonus_changes))
         return false;
     if (!claim(weapon_owner::bonus))
         return false;

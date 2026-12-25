@@ -11,14 +11,18 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cwchar>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -47,7 +51,14 @@ bool g_update_failed = false;
 std::wstring g_idle_status;
 std::wstring g_idle_detail;
 app::Notice g_idle_notice = app::Notice::none;
+std::vector<std::wstring> g_idle_notes;
+std::wstring g_notes_page;
+std::array<float, app::kLaunchSteps> g_step_seconds = {};
+size_t g_step = 0;
+std::chrono::steady_clock::time_point g_step_started;
 std::thread g_worker;
+std::atomic<bool> g_restart_loader = false;
+bool g_allow_loader_update = true; // set once, before the first worker starts
 
 struct WindowState {
     HWND window = nullptr;
@@ -58,6 +69,7 @@ struct WindowState {
     bool mouseDown = false;
     bool mousePressed = false;
     bool mouseReleased = false;
+    float wheel = 0.f; // notches turned since the last frame
     bool trackingMouse = false;
     bool dragging = false;
     POINT dragCursor = {};
@@ -80,12 +92,24 @@ struct InstanceMutex {
 
 WindowState* g_state = nullptr;
 
+static_assert(loader::k_launch_step_done.size() == app::kLaunchSteps);
+
+// Notes how long each finished launch step took. Called with the state lock held.
+void advance_steps(const int progress) {
+    const auto now = std::chrono::steady_clock::now();
+    while (g_step < app::kLaunchSteps && progress >= loader::k_launch_step_done[g_step]) {
+        g_step_seconds[g_step++] = std::chrono::duration<float>(now - g_step_started).count();
+        g_step_started = now;
+    }
+}
+
 void set_status(const int progress, std::wstring status, std::wstring detail) {
     const std::scoped_lock lock(g_state_mutex);
     if (g_phase != load_phase::running && g_phase != load_phase::updating) return;
     g_status = std::move(status);
     g_detail = std::move(detail);
     g_progress = std::clamp(progress, 0, 100);
+    if (g_phase == load_phase::running) advance_steps(g_progress);
 }
 
 app::ViewState snapshot() {
@@ -105,6 +129,12 @@ app::ViewState snapshot() {
     view.idleStatus = g_idle_status;
     view.idleDetail = g_idle_detail;
     view.idleNotice = g_idle_notice;
+    view.idleNotes = g_idle_notes;
+    view.step = g_step;
+    view.stepSeconds = g_step_seconds;
+    if (g_step < app::kLaunchSteps && g_phase == load_phase::running)
+        view.stepSeconds[g_step] =
+            std::chrono::duration<float>(std::chrono::steady_clock::now() - g_step_started).count();
     return view;
 }
 
@@ -112,7 +142,7 @@ void worker_main() {
     const auto failure = loader::launch(g_cancel, set_status);
 
     const std::scoped_lock lock(g_state_mutex);
-    if (g_cancel.load(std::memory_order_relaxed)) {
+    if (failure && g_cancel.load(std::memory_order_relaxed)) {
         // Back to the launcher; the Updates row still shows the last update check result.
         g_phase = load_phase::idle;
         g_status.clear();
@@ -130,17 +160,41 @@ void worker_main() {
         g_progress = 0;
     } else {
         g_phase = load_phase::success;
-        g_status = L"PASTA is running";
-        g_detail = L"Press Insert in game to open the menu.";
+        // launch() left the final wording: running, already running, or started but not checked.
         g_progress = 100;
     }
 }
 
 void update_worker() {
-    const auto failure = loader::prepare(g_cancel, set_status);
+#ifdef _DEBUG
+    constexpr bool release_build = false; // a development build must not replace itself with the published one
+#else
+    constexpr bool release_build = true;
+#endif
+    auto [failure, restart, warning, notes, notes_page] =
+        loader::prepare(g_cancel, set_status, release_build && g_allow_loader_update);
+    const bool installed = loader::has_installed_copy();
 
     const std::scoped_lock lock(g_state_mutex);
-    if (g_cancel.load(std::memory_order_relaxed)) {
+    if (restart) {
+        g_restart_loader.store(true, std::memory_order_release); // the main loop exits and starts the new file
+        return;
+    }
+    if (failure && g_cancel.load(std::memory_order_relaxed) && installed) {
+        // Cancelling is a choice, not an error: the installed copy is still ready to load.
+        g_phase = load_phase::idle;
+        g_status.clear();
+        g_detail.clear();
+        g_progress = 0;
+        g_cancelling = false;
+        g_update_failed = false;
+        g_idle_status = L"Update cancelled";
+        g_idle_detail = L"Using installed PASTA.";
+        g_idle_notice = app::Notice::warning;
+        g_idle_notes.clear();
+        return;
+    }
+    if (failure && g_cancel.load(std::memory_order_relaxed)) {
         g_phase = load_phase::failure;
         g_status = L"Update cancelled";
         g_detail = L"PASTA was not updated. Try again when ready.";
@@ -167,8 +221,9 @@ void update_worker() {
         } else {
             g_idle_status = g_status;
             g_idle_detail = g_detail;
-            g_idle_notice = g_status == L"PASTA is up to date" || g_status == L"PASTA updated" ? app::Notice::ok
-                                                                                            : app::Notice::warning;
+            g_idle_notice = warning ? app::Notice::warning : app::Notice::ok;
+            g_idle_notes = std::move(notes);
+            g_notes_page = std::move(notes_page);
         }
         g_phase = load_phase::idle;
         g_status.clear();
@@ -209,6 +264,9 @@ void start_loading() {
     {
         const std::scoped_lock lock(g_state_mutex);
         g_phase = load_phase::running;
+        g_step = 0;
+        g_step_seconds = {};
+        g_step_started = std::chrono::steady_clock::now();
         g_status = L"Starting PASTA";
         g_detail = L"Checking Steam and Counter-Strike 2.";
         g_progress = 0;
@@ -228,6 +286,16 @@ void request_cancel() {
     }
 }
 
+// Sample times for a capture: every value but the last belongs to a finished step.
+void preview_steps(const std::initializer_list<float> seconds) {
+    g_step = seconds.size() - 1;
+    g_step_seconds = {};
+    std::copy(seconds.begin(), seconds.end(), g_step_seconds.begin());
+    g_step_started = std::chrono::steady_clock::now() -
+                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                         std::chrono::duration<float>(g_step_seconds[g_step]));
+}
+
 // Hidden test hook: `-preview <name>` fills the shared state without starting a worker, so each screen can be
 // captured with `-shot`. It is never used by a normal launch.
 void apply_preview(const std::wstring& name) {
@@ -242,11 +310,25 @@ void apply_preview(const std::wstring& name) {
     g_idle_status.clear();
     g_idle_detail.clear();
     g_idle_notice = app::Notice::none;
+    g_idle_notes.clear();
 
     if (name == L"idle") {
         g_idle_status = L"PASTA is up to date";
-        g_idle_detail = L"Build v2.1.2.";
+        g_idle_detail = L"Build v2.1.4.";
         g_idle_notice = app::Notice::ok;
+    } else if (name == L"idle-new" || name == L"idle-notes") {
+        g_idle_status = L"PASTA updated";
+        g_idle_detail = L"Build v2.1.4 is ready.";
+        g_idle_notice = app::Notice::ok;
+        g_idle_notes = { L"The loader now updates itself.",
+                         L"The launch screen shows how long each step took.",
+                         L"Steam and PASTA start with normal rights. Before, they got the loader's administrator "
+                         L"rights.",
+                         L"Settings on every page explain themselves when you rest the mouse on them.",
+                         L"The menu shows its version.",
+                         L"Downloads are checked before they are installed." };
+        g_notes_page = L"https://github.com/hypnotized1337/Cs2_Walkbot_Pasta/releases/latest";
+        if (name == L"idle-notes") g_state->app.showAllNotes();
     } else if (name == L"idle-warn") {
         g_idle_status = L"Update check failed";
         g_idle_detail = L"Using installed PASTA. The GitHub release repository must be public for automatic downloads.";
@@ -258,25 +340,28 @@ void apply_preview(const std::wstring& name) {
         g_progress = 2;
     } else if (name == L"downloading") {
         g_phase = load_phase::updating;
-        g_status = L"Downloading PASTA";
-        g_detail = L"Downloading build v2.1.2.";
+        g_status = L"Downloading PASTA v2.1.4";
+        g_detail = L"4.4 MB of 7.0 MB\n1.9 MB/s, about 2 s left";
         g_progress = 62;
     } else if (name == L"running") {
         g_phase = load_phase::running;
         g_status = L"Waiting for Counter-Strike 2 (12s)";
         g_detail = L"Waiting for the game window.";
         g_progress = 44;
+        preview_steps({ 6.f, 12.f });
     } else if (name == L"running-modules") {
         g_phase = load_phase::running;
         g_status = L"Waiting for Counter-Strike 2 to load (14s)";
         g_detail = L"Checking client.dll and the other game modules.";
         g_progress = 71;
+        preview_steps({ 6.f, 21.f, 14.f });
     } else if (name == L"running-long") {
         g_phase = load_phase::running;
         g_status = L"Counter-Strike 2 is already running and the game modules are still loading";
         g_detail = L"Waiting for the game window. If the game is starting for the first time, this can take up to "
                    L"three minutes while Counter-Strike 2 loads its modules.";
         g_progress = 8;
+        preview_steps({ 2.f });
     } else if (name == L"success") {
         g_phase = load_phase::success;
         g_status = L"PASTA is running";
@@ -380,6 +465,10 @@ LRESULT CALLBACK window_proc(const HWND window, const UINT message, const WPARAM
         }
         return 0;
 
+    case WM_MOUSEWHEEL:
+        if (g_state) g_state->wheel += (float)GET_WHEEL_DELTA_WPARAM(wparam) / (float)WHEEL_DELTA;
+        return 0;
+
     case WM_MOUSELEAVE:
         if (g_state) {
             g_state->trackingMouse = false;
@@ -416,6 +505,8 @@ bool parse_command_line(std::wstring& shotPath, bool& headless, float& shotAfter
         } else if (std::wcscmp(argv[i], L"-scale") == 0 && i + 1 < argc) {
             const double value = std::wcstod(argv[++i], nullptr);
             if (value >= 1.0 && value <= 4.0) previewScale = (float)value;
+        } else if (std::wcscmp(argv[i], loader::k_updated_argument) == 0) {
+            g_allow_loader_update = false;
         }
     }
 
@@ -567,6 +658,8 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
         input.down = state.mouseDown;
         input.pressed = state.mousePressed;
         input.released = state.mouseReleased;
+        input.wheel = state.wheel;
+        state.wheel = 0.f;
         state.mousePressed = false;
         state.mouseReleased = false;
 
@@ -585,6 +678,14 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
             else start_loading();
         }
         if (actions.cancel) request_cancel();
+        if (actions.openNotesPage) {
+            std::wstring page;
+            {
+                const std::scoped_lock lock(g_state_mutex);
+                page = g_notes_page;
+            }
+            loader::open_page(page);
+        }
         if (actions.close) state.app.requestClose();
         if (state.app.closeRequested()) g_cancel.store(true, std::memory_order_relaxed);
 
@@ -598,7 +699,7 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
             state.wantShot = false;
             state.running = false;
         }
-        if (state.app.finished()) state.running = false;
+        if (state.app.finished() || g_restart_loader.load(std::memory_order_acquire)) state.running = false;
     }
 
     g_cancel.store(true, std::memory_order_relaxed);
@@ -611,5 +712,16 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
     g_state = nullptr;
     UnregisterClassW(kWindowClass, module);
     CoUninitialize();
+
+    // Closing the window wins: the new loader is in place and simply opens next time.
+    if (g_restart_loader.load(std::memory_order_acquire) && !state.app.closeRequested()) {
+        if (instanceMutex.handle) CloseHandle(std::exchange(instanceMutex.handle, nullptr));
+        std::wstring error;
+        if (!loader::restart_updated_loader(error)) {
+            const std::wstring text = L"The updated loader could not start, so the previous one was kept.\n\n" + error;
+            MessageBoxW(nullptr, text.c_str(), L"PASTA", MB_ICONERROR | MB_OK);
+            return 1;
+        }
+    }
     return 0;
 }

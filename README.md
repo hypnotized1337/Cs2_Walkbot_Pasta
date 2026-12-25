@@ -36,6 +36,7 @@ You need 64-bit Windows 10 or 11 and Counter-Strike 2.
 2. Open it and accept the administrator prompt. It downloads PASTA for you.
 3. Press **Load PASTA**. If Counter-Strike 2 is not running, the loader starts it.
 4. In the game, press **Insert** to open the menu. Press **End** to close PASTA.
+5. Not sure what a setting does? Rest the mouse on it for a moment and an explanation appears.
 
 The first time PASTA runs, a short guide lets you choose the language and change these two keys.
 
@@ -47,18 +48,20 @@ The loader installs PASTA, keeps it up to date and starts it.
 
 | | |
 | --- | --- |
-| ![Loader home screen](docs/images/loader-home.png) | ![Loader downloading an update](docs/images/loader-update.png) |
-| **Home.** Shows whether PASTA is up to date. | **Updates.** Checks GitHub when it opens and downloads a newer version if there is one. |
-| ![Loader launch steps](docs/images/loader-launch.png) | ![Loader finished](docs/images/loader-ready.png) |
-| **Launching.** Starts the game and waits until it has loaded. Each step is listed. | **Ready.** PASTA is running, and the loader closes by itself. |
+| ![Loader home screen](docs/images/loader-start.png) | ![Loader downloading an update](docs/images/loader-download.png) |
+| **Home.** Shows whether PASTA is up to date, and what is new after an update. Click **What's new** for the release page. | **Updates.** Checks GitHub when it opens and downloads a newer version, with the speed and the time left. |
+| ![Loader launch steps](docs/images/loader-steps.png) | ![Loader finished](docs/images/loader-done.png) |
+| **Launching.** Starts Steam and the game, waits until it has loaded, then starts PASTA. Every step shows how long it took. | **Ready.** PASTA is running. The loader closes by itself after five seconds, unless you press **Keep open**. |
 
 - PASTA is installed in `Documents\PASTA`.
 - If GitHub cannot be reached, the loader starts the version you already have.
 - If something fails, it tells you what went wrong and lets you try again.
 - You can drag the window from anywhere that is not a button. **Esc** cancels and closes it.
-- It asks for administrator rights so it can detect the game when Steam runs as administrator. PASTA itself does not ask
-  for them.
-- The loader updates PASTA, not itself. To get a newer loader, download it again.
+- It asks for administrator rights so it can detect the game when Steam runs as administrator. Steam and PASTA are
+  started with normal rights, unless Steam or the game already runs as administrator.
+- It updates itself as well as PASTA, then reopens on its own. Loaders up to 2.1.3 cannot do this: replace those by hand
+  once.
+- Every download is checked against the SHA-256 checksum GitHub publishes. A file that does not match is not installed.
 
 ## Features
 
@@ -114,7 +117,9 @@ Plays for you. It walks around the map, finds enemies and fights them.
 - **Routes:** it picks random points on the map, or follows routes that you recorded by walking them yourself.
 - **On the way:** it opens doors, breaks vents and glass, and can hunt enemies it knows about.
 - **In a fight:** it has its own aim, can spray, reacts when it is hit, and can turn on enemies behind it.
-- **Target prediction (beta):** aims at where a moving enemy is about to be. It can also draw that position.
+- **Staying alive (off at first):** it can watch the spot where an enemy hid, and stop fighting while blinded.
+- **Target prediction:** aims at where a moving enemy is about to be, up to 100 ms ahead. It can also draw that position
+  for every enemy, even while the Walk Bot is off.
 
 ![Walk Bot page](docs/images/page-walkbot.png)
 
@@ -127,7 +132,7 @@ The same page has smaller helpers. Turn the Walk Bot on to change them.
 | Auto Bonus Weapon | Picks up bonus weapons in Deathmatch. |
 | Auto Knife | Uses the knife on enemies that are very close. |
 | Auto Health Shot | Heals when your health is low and no enemy is near. Once on, it also works while the Walk Bot is off. |
-| Auto Weapon Switch | Changes to your other gun when the magazine is empty. |
+| Auto Weapon Switch | Changes to your other gun when the magazine is empty, and goes back to the primary once no enemy is around. |
 | Auto Reload | Reloads when no enemy can get a shot at you. |
 | Auto Pistol | Hold left mouse, and pistols that fire once per click keep firing as fast as they stay accurate. The same switch is on the Automation page, where it does not need the Walk Bot. |
 | Auto Buy | Buys the items you listed at the start of a round. Each game mode can have its own list. |

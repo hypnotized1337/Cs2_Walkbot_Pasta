@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -175,6 +176,65 @@ private:
     bool m_on_ground{true};
 };
 
+// How good a prediction with a fixed lead is: every guess is kept until its moment comes and is then compared with where
+// the enemy really went, next to simply aiming at where it was seen. Both are running averages in units.
+class prediction_meter
+{
+public:
+    void sample(const std::uintptr_t id, const float time, const foundation::vec3& origin, const foundation::vec3& offset,
+                const float lead)
+    {
+        if (id != m_id || time < m_time || time - m_time > 0.25f || std::abs(lead - m_lead) > 1e-4f)
+        {
+            *this = {};
+            m_id = id;
+            m_lead = lead;
+        }
+        else if (time > m_time)
+        {
+            while (!m_open.empty() && m_open.front().due <= time)
+            {
+                const auto guess = m_open.front();
+                m_open.pop_front();
+                const auto actual =
+                    m_origin + (origin - m_origin) * std::clamp((guess.due - m_time) / (time - m_time), 0.0f, 1.0f);
+                const auto plain = std::hypot(actual.x - guess.from.x, actual.y - guess.from.y);
+                const auto led = std::hypot(actual.x - guess.to.x, actual.y - guess.to.y);
+                if (plain < 2.0f && led < 2.0f)
+                    continue; // standing still says nothing about either
+                const auto share = m_count < 40 ? 1.0f / static_cast<float>(m_count + 1) : 0.025f;
+                m_led += (led - m_led) * share;
+                m_plain += (plain - m_plain) * share;
+                ++m_count;
+            }
+        }
+        else
+            return; // the same world sample again
+        m_time = time;
+        m_origin = origin;
+        m_open.push_back({time + lead, origin, origin + offset});
+    }
+    [[nodiscard]] bool ready() const noexcept { return m_count >= 10; }
+    [[nodiscard]] float with_prediction() const noexcept { return m_led; }
+    [[nodiscard]] float without() const noexcept { return m_plain; }
+
+private:
+    struct guess
+    {
+        float due{};
+        foundation::vec3 from{};
+        foundation::vec3 to{};
+    };
+    std::deque<guess> m_open{};
+    std::uintptr_t m_id{};
+    foundation::vec3 m_origin{};
+    float m_time{};
+    float m_lead{};
+    float m_led{};
+    float m_plain{};
+    int m_count{};
+};
+
 // How fast (degrees a second: pitch, yaw) a point at `to` from the eye moves across the view at `velocity`.
 [[nodiscard]] inline foundation::vec2 angular_rate(const foundation::vec3& to, const foundation::vec3& velocity)
 {
@@ -221,6 +281,79 @@ struct hunt_candidate
     if (kept && kept != best && !(best->distance < kept->distance * switch_ratio))
         return kept->id;
     return best->id;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One firearm the player carries, as the ammo record last read it (gun_record.hpp).
+struct carried_gun
+{
+    std::uintptr_t id{};
+    bool main{};
+    int clip{};
+    int max_clip{};  // 0 when unknown
+    int reserve{-1}; // rounds outside the magazine, -1 when unknown
+    bool reloading{};
+    std::uint32_t type{};
+};
+
+// Enough in the magazine to start a fight with: a fifth of it, or anything at all when its size is unknown.
+[[nodiscard]] inline bool well_loaded(const carried_gun& gun) noexcept
+{
+    return gun.clip > 0 && gun.clip * 5 >= gun.max_clip;
+}
+
+// Could be shot, now or after a reload.
+[[nodiscard]] inline bool has_rounds(const carried_gun& gun) noexcept
+{
+    return gun.clip > 0 || gun.reserve != 0;
+}
+
+// Which gun to take in hand: the main weapon when it is well loaded, else the pistol; with both empty the main weapon.
+// Only the magazine counts, since holstering cancels a reload. `returns` says that something goes back to the main
+// weapon later (Auto Weapon Switch); without that the pistol would stay for the rest of the life, so a main weapon that
+// can still be reloaded is taken at once.
+[[nodiscard]] inline const carried_gun* choose_gun(std::span<const carried_gun> guns, const bool returns) noexcept
+{
+    const carried_gun* main = nullptr;
+    const carried_gun* pistol = nullptr;
+    for (const auto& gun : guns)
+    {
+        auto& best = gun.main ? main : pistol;
+        if (!best || gun.clip > best->clip)
+            best = &gun;
+    }
+    if (!main || !pistol)
+        return main ? main : pistol;
+    if (well_loaded(*main) || (!returns && has_rounds(*main)))
+        return main;
+    if (well_loaded(*pistol))
+        return pistol;
+    return main->clip > 0 || pistol->clip <= 0 ? main : pistol;
+}
+
+// Auto Weapon Switch: back from the pistol to the main weapon. Asked anew every tick from the live record, so a failed
+// try or a weapon change by another feature never makes it forget. An empty main weapon is fine: nobody is around, and
+// it only reloads in the hand.
+[[nodiscard]] inline bool back_to_main(std::span<const carried_gun> guns, const std::uintptr_t in_hand,
+                                       const std::chrono::milliseconds since_enemy,
+                                       const std::chrono::milliseconds since_switch,
+                                       const std::chrono::milliseconds delay) noexcept
+{
+    if (delay.count() <= 0 || since_enemy < std::chrono::milliseconds(150) || since_switch < delay)
+        return false;
+    const auto held = std::ranges::find(guns, in_hand, &carried_gun::id);
+    return held != guns.end() && !held->main &&
+           std::ranges::any_of(guns, [](const auto& gun) { return gun.main && has_rounds(gun); });
+}
+
+// Blinded by a flash. The game reports the white overlay as 0..255 (or 0..1); it goes blind late and sees again only
+// once the picture is mostly back, so the bot does not flip between the two while the white fades.
+[[nodiscard]] inline bool flash_blind(const float overlay, const bool was_blind) noexcept
+{
+    if (!std::isfinite(overlay))
+        return false;
+    const auto white = std::clamp(overlay > 1.5f ? overlay / 255.0f : overlay, 0.0f, 1.0f);
+    return white >= (was_blind ? 0.45f : 0.80f);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

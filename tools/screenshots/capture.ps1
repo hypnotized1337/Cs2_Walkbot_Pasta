@@ -37,10 +37,10 @@ $failed = $LASTEXITCODE -ne 0
 # The loader draws itself with sample data and exits: no update check, no download, no game start. Its single-instance
 # lock means one capture at a time. A capture needs no administrator rights, so the prompt is skipped.
 $screens = [ordered]@{
-    'loader-home'   = 'idle'
-    'loader-update' = 'downloading'
-    'loader-launch' = 'running-modules'
-    'loader-ready'  = 'success'
+    'loader-start'       = 'idle-new'
+    'loader-download'    = 'downloading'
+    'loader-steps'       = 'running-modules'
+    'loader-done'        = 'success'
 }
 $work = New-Item -ItemType Directory -Force (Join-Path ([IO.Path]::GetTempPath()) 'pasta-screenshots')
 $previous = $env:__COMPAT_LAYER

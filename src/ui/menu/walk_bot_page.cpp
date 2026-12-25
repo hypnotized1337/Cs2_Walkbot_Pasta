@@ -7,6 +7,7 @@
 #include <ui/menu/menu.hpp>
 #include <imgui.h>
 #include <ui/menu/internal.hpp>
+#include <ui/menu/page_tips.hpp>
 #include <ui/menu/combat_widgets.hpp>
 #include <format>
 
@@ -19,14 +20,7 @@ namespace
 // Every tooltip the Walk Bot page shows, in one table. `panel` is the settings popup a row sits in ("" for a card
 // row); it is needed because a label alone is ambiguous — "Distance" is a rear-defense radius on one card and a knife
 // reach on another. Keep this table and docs/ui_remake/walkbot_tooltips.md in step: they are the same list.
-struct walk_tip_t
-{
-    const char* panel;
-    const char* label;
-    const char* text;
-};
-
-constexpr walk_tip_t k_walk_tips[]{
+constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"", "Enable Walk Bot",
      "Turns the bot on. Off, it sends no input and the automation card below is disabled; its saved switches come back "
      "when this is turned on again."},
@@ -61,21 +55,21 @@ constexpr walk_tip_t k_walk_tips[]{
     {"Multi-Point", "Body Scale", "How far out from the chest centre its points spread."},
     {"Multi-Point", "Limbs Scale", "How far out from the limb centres their points spread."},
 
-    {"", "Target Prediction (Beta)",
+    {"", "Target Prediction",
      "Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it."},
-    {"Target Prediction (Beta)", "Max Lead (ms)", "The furthest ahead it may aim. Lower is safer against sudden stops."},
-    {"Target Prediction (Beta)", "Show Prediction",
-     "Draws where the enemy being fought is expected to be. Also works with the prediction itself off."},
+    {"Target Prediction", "Max Lead (ms)", "The furthest ahead it may aim. It uses only the time the hand still needs to get there. Lower is safer against sudden stops."},
+    {"Target Prediction", "Show Prediction",
+     "Draws where every enemy will be, Max Lead ahead, and how far the guess misses. Always on, also with the Walk Bot off."},
     {"Show Prediction", "Style", "The predicted body as a skeleton or as a box around it."},
     {"Show Prediction", "Color", "Color of the predicted body and its label."},
 
     {"", "Autofire (Triggerbot Settings)", "Fires when the bot's own aim is on a target, using the Triggerbot tab's settings."},
-    {"", "Spray Mode (Beta)", "Holds the trigger on SMGs, rifles and machine guns instead of one press per shot."},
-    {"Spray Mode (Beta)", "Settle Before First Shot (ms)",
+    {"", "Spray Mode", "Holds the trigger on SMGs, rifles and machine guns instead of one press per shot."},
+    {"Spray Mode", "Settle Before First Shot (ms)",
      "The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair."},
-    {"Spray Mode (Beta)", "Start Error", "Aim error in degrees the lock must come inside before the spray may start."},
-    {"Spray Mode (Beta)", "Keep Error", "Aim error the lock may drift to while spraying; past it the spray releases."},
-    {"Spray Mode (Beta)", "Spray Log (CSV)", "Writes one CSV row per spray tick to Documents\\PASTA\\logs. A debug aid."},
+    {"Spray Mode", "Start Error", "Aim error in degrees the lock must come inside before the spray may start."},
+    {"Spray Mode", "Keep Error", "Aim error the lock may drift to while spraying; past it the spray releases."},
+    {"Spray Mode", "Spray Log (CSV)", "Writes one CSV row per spray tick to Documents\\PASTA\\logs. A debug aid."},
 
     {"", "Rear Defense", "Turns at once onto an enemy in the cone behind you, with its own aim settings and weapon."},
     {"Rear Defense", "Distance", "How far behind you the cone reaches, in game units."},
@@ -86,6 +80,13 @@ constexpr walk_tip_t k_walk_tips[]{
     {"", "React To Hits",
      "When a hit lands from an enemy out of view, turns quickly toward the likely shooter — the nearest enemy that can "
      "see you — and fights once it is in view."},
+
+    {"", "Remember Hidden Enemies",
+     "Stands and aims at the spot where the enemy it was fighting went out of sight. Off, it walks on."},
+    {"Remember Hidden Enemies", "Remember For (ms)",
+     "How long it watches the spot."},
+    {"", "React To Flashes",
+     "Fully blinded, it stops aiming and shooting and steps back until it can see again."},
 
     {"", "Show Route", "Draws the route the bot is walking."},
     {"Show Route", "Route Color", "The route line's colour."},
@@ -128,7 +129,7 @@ constexpr walk_tip_t k_walk_tips[]{
      "Swaps to a loaded weapon when the one in hand is empty, then swaps back after the switch-back time — held back "
      "while a fight is on."},
     {"Auto Weapon Switch", "Switch Delay", "Waits this long after the weapon runs dry before switching."},
-    {"Auto Weapon Switch", "Switch Back", "Switches back after this long. 0 never switches back."},
+    {"Auto Weapon Switch", "Switch Back", "Goes back to the primary this long after the switch, once no enemy is in sight. 0 never goes back."},
     {"Auto Weapon Switch", "Primary Slot", "The key that selects the primary firearm, sent to the game."},
     {"Auto Weapon Switch", "Pistol Slot", "The key that selects the pistol, sent to the game."},
     {"Auto Weapon Switch", "Debug Log", "Writes the Auto Weapon Switch decisions to the log."},
@@ -156,19 +157,7 @@ constexpr auto k_automation_locked_tip = "Enable Walkbot to use these features";
 
 [[nodiscard]] const char* walk_tip_text_for(std::span<const std::string_view> panels, const char* label)
 {
-    const auto match = [label](const std::string_view panel) -> const char*
-    {
-        for (const auto& tip : k_walk_tips)
-            if (panel == tip.panel && std::string_view{tip.label} == label)
-                return tip.text;
-        return nullptr;
-    };
-    // Innermost popup first: a dynamic popup title ("Item 240 T") never matches, so the popup that opened it is tried
-    // next and the row still gets the text meant for it.
-    for (const auto panel : panels)
-        if (const auto* text = match(panel))
-            return text;
-    return match({});
+    return ui::menu::tips::find(k_walk_tips, panels, label);
 }
 } // namespace
 
@@ -195,8 +184,7 @@ void menu_t::draw_walk_bot()
     ImGui::BeginChild("##walk_bot_cards", {772.0f, 568.0f}, false);
     begin_cards("##walk_bot_grid");
 
-    // The page's rows get a long-hover tooltip each; the table above holds their text. Nothing outside this scope
-    // gains one, so other pages render exactly as before.
+    // The page's rows get a long-hover tooltip each; the table above holds their text.
     const row_tip_scope row_tips{walk_tip_text_for};
 
     card_in_column("walk_bot", "WALK BOT", 4, 0,
@@ -221,7 +209,7 @@ void menu_t::draw_walk_bot()
                                           });
                    });
     // Spray lives with the walk bot's other combat switches: one toggle here, no burst tuning to configure.
-    const auto combat_rows = 6;
+    const auto combat_rows = 8;
     card_in_column("walk_combat", "COMBAT", combat_rows, 0,
                    [&]
                    {
@@ -237,10 +225,11 @@ void menu_t::draw_walk_bot()
                                             ui::menu::combat::multipoint_row(walk.aim_multipoint,
                                                                              walk.aim_multipoint_config);
                                         });
-                       toggle_popup_row("Target Prediction (Beta)", walk.aim_prediction, 2,
+                       toggle_popup_row("Target Prediction", walk.aim_prediction, 2,
                                         [&]
                                         {
                                             slider_row("Max Lead (ms)", walk.aim_prediction_max_ms, 10, 100);
+                                            // Works with the row above and the whole Walk Bot off, too.
                                             toggle_popup_row(
                                                 "Show Prediction", walk.aim_prediction_show, 2,
                                                 [&]
@@ -258,7 +247,7 @@ void menu_t::draw_walk_bot()
                            if (!walk.autofire)
                                ImGui::BeginDisabled();
                            toggle_popup_row(
-                               "Spray Mode (Beta)", walk.autofire_spray, 4,
+                               "Spray Mode", walk.autofire_spray, 4,
                                [&]
                                {
                                    slider_row("Settle Before First Shot (ms)", walk.spray_settle_ms, 0, 500);
@@ -284,6 +273,12 @@ void menu_t::draw_walk_bot()
                                select_row("Weapon", walk.rear_defense_weapon, weapons);
                            });
                        toggle_row("React To Hits", walk.react_to_hits);
+                       toggle_popup_row("Remember Hidden Enemies", walk.lost_enemy, 1,
+                                        [&]
+                                        {
+                                            slider_row("Remember For (ms)", walk.lost_ms, 500, 5000);
+                                        });
+                       toggle_row("React To Flashes", walk.react_to_flashes);
                    });
     // Recording: press the key, walk the route yourself (jumps and crouches are kept), press it again. Routes are
     // kept per map and side and played by "Recorded Routes".

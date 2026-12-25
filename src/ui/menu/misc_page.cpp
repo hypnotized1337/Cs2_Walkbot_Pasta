@@ -23,6 +23,7 @@
 
 #include <ui/menu/internal.hpp>
 #include <ui/menu/library_widgets.hpp>
+#include <ui/menu/page_tips.hpp>
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <ui/menu/card_metrics.hpp>
@@ -85,6 +86,7 @@ void export_diagnostic_report()
     summary += readiness::name(geometry.cause);
     summary += " overlay=";
     summary += readiness::name(diagnostics::health().overlay.snapshot().value);
+    summary += " version=" VESTA_VERSION;
     summary += system_summary();
     const auto result =
         diagnostics::export_report(diagnostics::default_logs_directory(), diagnostics::desktop_directory(), summary);
@@ -387,6 +389,7 @@ void menu_t::draw_misc()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
     ImGui::BeginChild("##misc_cards", {772.0f, 536.0f}, false);
     begin_cards("##misc_grid");
+    const row_tip_scope tips{ui::menu::tips::misc};
     tab_pages[std::clamp(m_misc_group, 0, static_cast<int>(std::size(tab_pages)) - 1)]();
     end_cards();
     ImGui::EndChild();

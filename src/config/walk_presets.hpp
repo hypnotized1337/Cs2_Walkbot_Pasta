@@ -38,8 +38,8 @@ enum class walk_preset : int
     walk.aim_hitboxes = pick(part::head | part::body, part::head | part::body, static_cast<int>(part::head));
     walk.aim_multipoint = pick(false, false, true);
     walk.aim_prediction = pick(false, true, true);
-    walk.aim_prediction_max_ms = 40;
-    walk.autofire_spray = pick(false, true, true);
+    walk.aim_prediction_max_ms = 60;
+    walk.autofire_spray = true;
     walk.spray_settle_ms = pick(120, 60, 0);
     walk.spray_start_error = pick(1.0f, 1.5f, 2.5f);
     walk.spray_keep_error = pick(2.0f, 3.0f, 4.5f);

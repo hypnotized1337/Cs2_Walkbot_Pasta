@@ -14,6 +14,7 @@
 #include <d3dcompiler.h>
 
 #include <ui/menu/internal.hpp>
+#include <ui/menu/page_tips.hpp>
 
 namespace ui
 {
@@ -527,6 +528,7 @@ void menu_t::draw_visuals()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
     ImGui::BeginChild("##visual_cards", {772.0f, 536.0f}, false);
     begin_cards("##visual_grid");
+    const row_tip_scope tips{ui::menu::tips::visuals};
     tab_pages[std::clamp(m_visual_group, 0, static_cast<int>(std::size(tab_pages)) - 1)]();
     end_cards();
     ImGui::EndChild();

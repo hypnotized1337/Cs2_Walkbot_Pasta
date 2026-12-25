@@ -399,7 +399,14 @@ void menu_t::draw_astral(float display_width, float display_height)
     const auto* hint = render::localization::tr(g_footer_hint != nullptr ? g_footer_hint
                                                                          : "Ctrl+F to search, Ctrl+Tab for the next page");
     const auto role_right = name_right + astral::draw::text_width(footer_fonts.regular, 12.0f, k_menu_user_role);
-    draw->PushClipRect({role_right + 18.0f, max.y - k_footer_height}, {m_finder_icon_min.x - 4.0f, max.y}, true);
+    // The version keeps its distance from the search field, which grows to the left while it is open.
+    constexpr const char* version = "v" VESTA_VERSION;
+    const auto version_left =
+        m_finder_icon_min.x - 12.0f - astral::draw::text_width(footer_fonts.regular, 12.0f, version);
+    if (version_left > role_right + 18.0f)
+        astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, version_left, footer_center,
+                                        packed(k_text_muted), version);
+    draw->PushClipRect({role_right + 18.0f, max.y - k_footer_height}, {version_left - 12.0f, max.y}, true);
     astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, role_right + 18.0f, footer_center,
                                     packed(k_text_muted), hint);
     draw->PopClipRect();

@@ -1,6 +1,7 @@
 #include "launcher.hpp"
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <winhttp.h>
@@ -11,16 +12,19 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -30,10 +34,13 @@ namespace
 {
 using clock = std::chrono::steady_clock;
 
+constexpr auto k_steam_timeout = std::chrono::seconds(60);
 constexpr auto k_process_timeout = std::chrono::seconds(180);
 constexpr auto k_module_timeout = std::chrono::seconds(30);
 constexpr auto k_poll_interval = std::chrono::milliseconds(250);
 constexpr int k_settle_ticks = 30;
+// PASTA reports a failed start within a few seconds; one that is still up after this long without a message is running.
+constexpr auto k_confirm_timeout = std::chrono::seconds(10);
 
 class unique_handle
 {
@@ -295,44 +302,224 @@ struct module_scan
     return {module_state::pending, 0};
 }
 
-[[nodiscard]] bool start_process(const std::filesystem::path& executable, const std::wstring& arguments,
-                                 const std::filesystem::path& directory, std::wstring& error)
+// Whether a process runs with administrator rights; empty when Windows does not say.
+[[nodiscard]] std::optional<bool> process_elevated(const HANDLE process)
 {
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
+    HANDLE raw{};
+    if (!::OpenProcessToken(process, TOKEN_QUERY, &raw))
+        return std::nullopt;
+    const unique_handle token(raw);
+    TOKEN_ELEVATION elevation{};
+    DWORD length{};
+    if (!::GetTokenInformation(token.get(), TokenElevation, &elevation, sizeof(elevation), &length))
+        return std::nullopt;
+    return elevation.TokenIsElevated != 0;
+}
+
+[[nodiscard]] std::optional<bool> process_elevated(const DWORD process_id)
+{
+    const unique_handle process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id));
+    return process ? process_elevated(process.get()) : std::nullopt;
+}
+
+[[nodiscard]] std::vector<std::byte> process_user(const HANDLE process)
+{
+    HANDLE raw{};
+    if (!::OpenProcessToken(process, TOKEN_QUERY, &raw))
+        return {};
+    const unique_handle token(raw);
+    DWORD length{};
+    ::GetTokenInformation(token.get(), TokenUser, nullptr, 0, &length);
+    std::vector<std::byte> user(length);
+    if (length == 0 || !::GetTokenInformation(token.get(), TokenUser, user.data(), length, &length))
+        return {};
+    return user;
+}
+
+[[nodiscard]] bool same_user(const HANDLE left, const HANDLE right)
+{
+    const auto a = process_user(left);
+    const auto b = process_user(right);
+    return !a.empty() && !b.empty() &&
+           ::EqualSid(reinterpret_cast<const TOKEN_USER*>(a.data())->User.Sid,
+                      reinterpret_cast<const TOKEN_USER*>(b.data())->User.Sid);
+}
+
+// The desktop shell, when a program started as its child gets this user's normal rights. Empty when the shell is not
+// running, is elevated itself, or belongs to another account (the administrator prompt was answered with one): that
+// account's Documents folder, where PASTA is installed, would be out of reach.
+[[nodiscard]] unique_handle normal_rights_parent()
+{
+    DWORD process_id{};
+    ::GetWindowThreadProcessId(::GetShellWindow(), &process_id);
+    if (process_id == 0)
+        return {};
+    unique_handle shell(
+        ::OpenProcess(PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id));
+    if (!shell || process_elevated(shell.get()).value_or(true) || !same_user(shell.get(), ::GetCurrentProcess()))
+        return {};
+    return shell;
+}
+
+enum class rights
+{
+    normal,  // what the user would get by double-clicking the program
+    elevated // the loader's own administrator rights
+};
+
+// The rights a program needs to work with another one that is already running: the same as that one has.
+[[nodiscard]] rights rights_matching(const std::optional<DWORD> process_id)
+{
+    return process_id && process_elevated(*process_id).value_or(false) ? rights::elevated : rights::normal;
+}
+
+// Starts a program as a child of `parent`, with that process's rights, or of this process when `parent` is null.
+[[nodiscard]] bool create_process(const std::filesystem::path& executable, const std::wstring& arguments,
+                                  const std::filesystem::path& directory, HANDLE parent, unique_handle* started,
+                                  std::wstring& error)
+{
     std::wstring command = L"\"" + executable.wstring() + L"\"";
     if (!arguments.empty())
         command += L" " + arguments;
 
-    const wchar_t* working_directory = directory.empty() ? nullptr : directory.c_str();
-    if (!::CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, working_directory,
-                          &startup, &process))
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup.StartupInfo);
+    DWORD flags = 0;
+    std::vector<std::byte> storage;
+    if (parent != nullptr)
     {
-        error = win32_error(::GetLastError());
+        SIZE_T size{};
+        ::InitializeProcThreadAttributeList(nullptr, 1, 0, &size); // fails by design: it only reports the size
+        storage.resize(size);
+        auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (size == 0 || !::InitializeProcThreadAttributeList(list, 1, 0, &size))
+        {
+            error = win32_error(::GetLastError());
+            return false;
+        }
+        startup.lpAttributeList = list;
+        startup.StartupInfo.cb = sizeof(startup);
+        // A console program cannot attach to this process's console from under another parent and would die at startup.
+        // Windowed programs, Steam and a release PASTA among them, ignore the flag.
+        flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_CONSOLE;
+    }
+
+    PROCESS_INFORMATION process{};
+    const bool created =
+        (parent == nullptr ||
+         ::UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent,
+                                     sizeof(parent), nullptr, nullptr)) &&
+        ::CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr,
+                         directory.empty() ? nullptr : directory.c_str(), &startup.StartupInfo, &process);
+    const DWORD code = created ? ERROR_SUCCESS : ::GetLastError();
+    if (startup.lpAttributeList != nullptr)
+        ::DeleteProcThreadAttributeList(startup.lpAttributeList);
+    if (!created)
+    {
+        error = win32_error(code);
         return false;
     }
     ::CloseHandle(process.hThread);
-    ::CloseHandle(process.hProcess);
+    unique_handle handle(process.hProcess);
+    if (started != nullptr)
+        *started = std::move(handle);
     return true;
 }
 
-[[nodiscard]] std::filesystem::path executable_directory()
+[[nodiscard]] bool start_process(const std::filesystem::path& executable, const std::wstring& arguments,
+                                 const std::filesystem::path& directory, const rights wanted, unique_handle* started,
+                                 std::wstring& error)
+{
+    // The loader is elevated and a child inherits that, so ordinary programs are started as children of the shell. When
+    // that is impossible they still start, with the loader's rights: working elevated beats not working.
+    if (wanted == rights::normal && process_elevated(::GetCurrentProcess()).value_or(false))
+    {
+        if (const auto parent = normal_rights_parent();
+            parent && create_process(executable, arguments, directory, parent.get(), started, error))
+            return true;
+        error.clear();
+    }
+    return create_process(executable, arguments, directory, nullptr, started, error);
+}
+
+[[nodiscard]] bool process_has_dialog(const DWORD process_id)
+{
+    // Window class of every standard message box; PASTA has no other dialogs.
+    for (HWND window = nullptr; (window = ::FindWindowExW(nullptr, window, L"#32770", nullptr)) != nullptr;)
+    {
+        DWORD owner{};
+        ::GetWindowThreadProcessId(window, &owner);
+        if (owner == process_id && ::IsWindowVisible(window))
+            return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool process_has_overlay(const DWORD process_id)
+{
+    // Keep in step with overlay_t::k_class_name.
+    for (HWND window = nullptr; (window = ::FindWindowExW(nullptr, window, L"vesta.overlay", nullptr)) != nullptr;)
+    {
+        DWORD owner{};
+        ::GetWindowThreadProcessId(window, &owner);
+        if (owner == process_id)
+            return true;
+    }
+    return false;
+}
+
+enum class start_result
+{
+    running,
+    exited,
+    reported_problem,
+    cancelled,
+};
+
+// A started process is not a working one: PASTA can close at once, or stay open only to show why it could not start.
+[[nodiscard]] start_result confirm_start(const HANDLE process, const std::chrono::milliseconds timeout,
+                                         const std::atomic<bool>& cancelled)
+{
+    const DWORD process_id = ::GetProcessId(process);
+    const auto deadline = clock::now() + timeout;
+    for (;;)
+    {
+        if (::WaitForSingleObject(process, 100) == WAIT_OBJECT_0)
+            return start_result::exited;
+        if (process_has_dialog(process_id))
+            return start_result::reported_problem;
+        // The overlay window appears last. If Windows does not list it, staying up until the deadline counts too.
+        if (process_has_overlay(process_id) || clock::now() >= deadline)
+            return start_result::running;
+        if (cancelled.load(std::memory_order_relaxed))
+            return start_result::cancelled;
+    }
+}
+
+[[nodiscard]] std::filesystem::path executable_path()
 {
     std::wstring path(32768, L'\0');
     const DWORD length = ::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
     if (length == 0 || static_cast<std::size_t>(length) >= path.size())
-    {
-        std::error_code error;
-        const auto current = std::filesystem::current_path(error);
-        return error ? std::filesystem::path{} : current;
-    }
+        return {};
     path.resize(length);
-    return std::filesystem::path(path).parent_path();
+    return path;
 }
 
+[[nodiscard]] std::filesystem::path executable_directory()
+{
+    const auto path = executable_path();
+    if (!path.empty())
+        return path.parent_path();
+    std::error_code error;
+    const auto current = std::filesystem::current_path(error);
+    return error ? std::filesystem::path{} : current;
+}
+
+// The repository's numeric id, not its name: it has been renamed before, and an old name only works until somebody else
+// takes it. This is github.com/hypnotized1337/Cs2_Walkbot_Pasta.
 constexpr wchar_t k_release_api[] =
-    L"https://api.github.com/repos/hypnotized1337/Pasta-Cs2-Assistant/releases/latest";
+    L"https://api.github.com/repositories/1447533324/releases/latest";
 
 [[nodiscard]] std::wstring widen_utf8(const std::string& text)
 {
@@ -463,11 +650,123 @@ struct release_version
     return 0;
 }
 
+struct release_file
+{
+    std::wstring url;
+    std::uint64_t size{};
+    std::string sha256; // lowercase hex; empty when GitHub published none
+};
+
 struct release_info
 {
     std::string tag;
-    std::wstring download_url;
-    std::uint64_t size{};
+    release_file pasta;
+    release_file loader; // no url when the release has no loader
+    std::vector<std::wstring> notes;
+    std::wstring page;
+};
+
+// The bullet points of the release notes as plain text, without the Markdown marks.
+[[nodiscard]] std::vector<std::wstring> read_notes(const std::string& body)
+{
+    constexpr std::size_t limit = 40;
+    std::vector<std::wstring> notes;
+    std::istringstream stream(body);
+    std::string line;
+    bool skipped = false;
+    while (notes.size() < limit && std::getline(stream, line))
+    {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        if (line.starts_with('#'))
+        {
+            const auto title = line.substr((std::min)(line.find_first_not_of("# "), line.size()));
+            if (title == "Build") // the release workflow appends commit and checksum details from here on
+                break;
+            skipped = title == "README" || title == "How to update"; // nothing that changed in the program
+            continue;
+        }
+        if (skipped || !(line.starts_with("- ") || line.starts_with("* ")))
+            continue;
+
+        std::string text;
+        for (std::size_t i = 2; i < line.size(); ++i)
+        {
+            if (line[i] == '`' || line[i] == '*')
+                continue;
+            if (const auto middle = line.find("](", i); line[i] == '[' && middle != std::string::npos)
+            {
+                if (const auto end = line.find(')', middle); end != std::string::npos)
+                {
+                    text += line.substr(i + 1, middle - i - 1);
+                    i = end;
+                    continue;
+                }
+            }
+            text += line[i];
+        }
+        if (!text.empty())
+            notes.push_back(widen_utf8(text));
+    }
+    return notes;
+}
+
+[[nodiscard]] std::string parse_sha256(std::string digest)
+{
+    constexpr std::string_view prefix = "sha256:";
+    if (!digest.starts_with(prefix))
+        return {};
+    digest.erase(0, prefix.size());
+    std::ranges::transform(digest, digest.begin(),
+                           [](const char c) { return c >= 'A' && c <= 'F' ? static_cast<char>(c - 'A' + 'a') : c; });
+    const bool valid = digest.size() == 64 &&
+                       std::ranges::all_of(digest, [](const char c)
+                                           { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    return valid ? digest : std::string{};
+}
+
+class sha256_hasher
+{
+public:
+    sha256_hasher()
+    {
+        if (!BCRYPT_SUCCESS(::BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &m_hash, nullptr, 0, nullptr, 0, 0)))
+            m_hash = nullptr;
+    }
+    ~sha256_hasher()
+    {
+        if (m_hash != nullptr)
+            ::BCryptDestroyHash(m_hash);
+    }
+    sha256_hasher(const sha256_hasher&) = delete;
+    sha256_hasher& operator=(const sha256_hasher&) = delete;
+
+    void add(const char* data, const DWORD size)
+    {
+        m_ok = m_ok && m_hash != nullptr &&
+               BCRYPT_SUCCESS(::BCryptHashData(m_hash, reinterpret_cast<PUCHAR>(const_cast<char*>(data)), size, 0));
+    }
+
+    // Lowercase hex, or empty when Windows could not compute it, which never equals a published checksum.
+    [[nodiscard]] std::string finish()
+    {
+        std::array<UCHAR, 32> bytes{};
+        if (!m_ok || m_hash == nullptr ||
+            !BCRYPT_SUCCESS(::BCryptFinishHash(m_hash, bytes.data(), static_cast<ULONG>(bytes.size()), 0)))
+            return {};
+        constexpr char digits[] = "0123456789abcdef";
+        std::string text;
+        for (const auto byte : bytes)
+        {
+            text += digits[byte >> 4];
+            text += digits[byte & 15];
+        }
+        return text;
+    }
+
+private:
+    BCRYPT_HASH_HANDLE m_hash{};
+    bool m_ok = true;
 };
 
 class winhttp_handle
@@ -635,19 +934,8 @@ private:
     return read_http_body(request, body, error);
 }
 
-[[nodiscard]] bool fetch_latest_release(release_info& info, std::wstring& error,
-                                        const std::atomic<bool>& cancelled)
+[[nodiscard]] bool read_release(const std::string& body, release_info& info, std::wstring& error)
 {
-    if (cancelled.load(std::memory_order_relaxed))
-    {
-        error = L"Update cancelled.";
-        return false;
-    }
-
-    std::string body;
-    if (!http_get(k_release_api, L"application/vnd.github+json", body, error))
-        return false;
-
     try
     {
         const auto document = nlohmann::json::parse(body);
@@ -667,6 +955,15 @@ private:
             return false;
         }
         info.tag = document["tag_name"].get<std::string>();
+        if (const auto notes = document.find("body"); notes != document.end() && notes->is_string())
+            info.notes = read_notes(notes->get<std::string>());
+        // It ends up on a command line, so only a plain GitHub address is accepted.
+        if (const auto page = document.find("html_url"); page != document.end() && page->is_string())
+        {
+            const auto url = page->get<std::string>();
+            if (url.starts_with("https://github.com/") && url.find_first_of("\" \\\r\n\t") == std::string::npos)
+                info.page = widen_utf8(url);
+        }
 
         const auto assets = document.find("assets");
         if (assets == document.end() || !assets->is_array())
@@ -676,16 +973,23 @@ private:
         }
         for (const auto& asset : *assets)
         {
-            if (!asset.is_object() || asset.value("name", std::string{}) != "pasta.exe")
+            if (!asset.is_object())
                 continue;
-            if (!asset.contains("browser_download_url") || !asset["browser_download_url"].is_string())
-                break;
-            info.download_url = widen_utf8(asset["browser_download_url"].get<std::string>());
-            info.size = asset.value("size", std::uint64_t{0});
-            if (info.download_url.empty())
-                break;
-            return true;
+            const auto text = [&asset](const char* key)
+            {
+                const auto value = asset.find(key);
+                return value != asset.end() && value->is_string() ? value->get<std::string>() : std::string{};
+            };
+            const auto name = text("name");
+            if (name != "pasta.exe" && name != "pasta_loader.exe")
+                continue;
+            auto& file = name == "pasta.exe" ? info.pasta : info.loader;
+            file.url = widen_utf8(text("browser_download_url"));
+            file.size = asset.value("size", std::uint64_t{0});
+            file.sha256 = parse_sha256(text("digest"));
         }
+        if (!info.pasta.url.empty())
+            return true;
         error = L"The latest PASTA release has no pasta.exe download.";
         return false;
     }
@@ -696,15 +1000,57 @@ private:
     }
 }
 
-[[nodiscard]] bool download_pasta(const std::wstring& url, const std::filesystem::path& temporary,
-                                  const std::filesystem::path& destination, const std::string& tag,
-                                  const std::uint64_t expected_size, const std::atomic<bool>& cancelled,
-                                  const progress_report& report, std::wstring& error)
+[[nodiscard]] bool fetch_latest_release(release_info& info, std::wstring& error,
+                                        const std::atomic<bool>& cancelled)
 {
+    if (cancelled.load(std::memory_order_relaxed))
+    {
+        error = L"Update cancelled.";
+        return false;
+    }
+
+    std::string body;
+    return http_get(k_release_api, L"application/vnd.github+json", body, error) && read_release(body, info, error);
+}
+
+// Size on the first line, speed and time left on the second. The speed is unknown (0) for the first moment.
+[[nodiscard]] std::wstring download_detail(const std::uint64_t received, const std::uint64_t total,
+                                           const double bytes_per_second)
+{
+    std::wstring text = human_size(received);
+    if (total > 0)
+        text += L" of " + human_size(total);
+    if (bytes_per_second <= 0.0)
+        return text;
+    text += L"\n" + human_size(static_cast<std::uint64_t>(bytes_per_second)) + L"/s";
+    if (total > received)
+    {
+        const auto seconds =
+            static_cast<std::uint64_t>(std::ceil(static_cast<double>(total - received) / bytes_per_second));
+        if (seconds >= 60)
+            text += L", about " + std::to_wstring((seconds + 30) / 60) + L" min left";
+        else
+            text += L", about " + std::to_wstring(seconds) + L" s left";
+    }
+    return text;
+}
+
+// Downloads one release file to `temporary` and keeps it only when it matches the checksum GitHub publishes for it.
+[[nodiscard]] bool download_release_file(const release_file& source, const std::filesystem::path& temporary,
+                                         const std::wstring& label, const std::atomic<bool>& cancelled,
+                                         const progress_report& report, std::wstring& error)
+{
+    if (source.sha256.empty())
+    {
+        error = L"The release has no checksum to verify the download with.";
+        return false;
+    }
+    const auto expected_size = source.size;
+
     winhttp_handle session;
     winhttp_handle connection;
     winhttp_handle request;
-    if (!open_http_request(url, L"application/octet-stream", session, connection, request, error))
+    if (!open_http_request(source.url, L"application/octet-stream", session, connection, request, error))
         return false;
 
     unique_handle file(::CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
@@ -716,10 +1062,12 @@ private:
     }
 
     bool success = true;
+    sha256_hasher hasher;
     std::uint64_t received = 0;
-    int last_percent = -1;
-    auto last_report = clock::now();
-    const auto display_tag = widen_utf8(tag);
+    std::uint64_t measured = 0; // bytes already counted in the speed
+    double speed = 0.0;
+    auto measured_at = clock::now();
+    auto last_report = measured_at;
 
     for (;;)
     {
@@ -755,23 +1103,28 @@ private:
         DWORD written = 0;
         if (!::WriteFile(file.get(), chunk.data(), read, &written, nullptr) || written != read)
         {
-            error = L"Could not write pasta.exe: " + win32_error(::GetLastError());
+            error = L"Could not write the download: " + win32_error(::GetLastError());
             success = false;
             break;
         }
+        hasher.add(chunk.data(), read);
         received += read;
 
-        const int percent = expected_size == 0
-                                ? 0
-                                : static_cast<int>((std::min)(received, expected_size) * 100 / expected_size);
         const auto now = clock::now();
-        if (percent != last_percent && (percent >= 100 || now - last_report >= std::chrono::milliseconds(100)))
+        if (const std::chrono::duration<double> span = now - measured_at; span.count() >= 0.4)
         {
-            std::wstring detail = L"Build " + display_tag;
-            if (expected_size > 0)
-                detail += L" - " + human_size(received) + L" / " + human_size(expected_size);
-            report(6 + (percent * 93) / 100, L"Downloading PASTA", std::move(detail));
-            last_percent = percent;
+            // Smoothed, so the time left does not jump with every packet burst.
+            const auto sample = static_cast<double>(received - measured) / span.count();
+            speed = speed <= 0.0 ? sample : speed * 0.6 + sample * 0.4;
+            measured = received;
+            measured_at = now;
+        }
+        if (now - last_report >= std::chrono::milliseconds(100) || received == expected_size)
+        {
+            const int percent = expected_size == 0 ? 0
+                                                   : static_cast<int>((std::min)(received, expected_size) * 100 /
+                                                                      expected_size);
+            report(6 + (percent * 93) / 100, label, download_detail(received, expected_size, speed));
             last_report = now;
         }
     }
@@ -782,21 +1135,18 @@ private:
                 std::to_wstring(expected_size) + L" bytes).";
         success = false;
     }
+    if (success && hasher.finish() != source.sha256)
+    {
+        error = L"The download does not match the published checksum, so it was not installed.";
+        success = false;
+    }
     if (success && !::FlushFileBuffers(file.get()))
     {
-        error = L"Could not finish writing pasta.exe: " + win32_error(::GetLastError());
+        error = L"Could not finish writing the download: " + win32_error(::GetLastError());
         success = false;
     }
     file.reset();
 
-    if (success)
-    {
-        if (!::MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        {
-            error = L"Could not replace pasta.exe: " + win32_error(::GetLastError());
-            success = false;
-        }
-    }
     if (!success)
     {
         std::error_code ignored;
@@ -818,6 +1168,50 @@ private:
     if (local_tag.empty() || !parse_release_version(local_tag, local_version))
         return true;
     return compare_versions(latest_version, local_version) > 0;
+}
+
+[[nodiscard]] std::filesystem::path with_suffix(std::filesystem::path path, const wchar_t* suffix)
+{
+    path += suffix;
+    return path;
+}
+
+// Windows lets a running executable be renamed but not overwritten, so the old loader steps aside for the new one.
+[[nodiscard]] bool replace_running_file(const std::filesystem::path& downloaded, const std::filesystem::path& target,
+                                        const std::filesystem::path& previous, std::wstring& error)
+{
+    if (!::MoveFileExW(target.c_str(), previous.c_str(), MOVEFILE_REPLACE_EXISTING))
+    {
+        error = L"Could not replace the loader: " + win32_error(::GetLastError());
+        return false;
+    }
+    if (!::MoveFileExW(downloaded.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+    {
+        error = L"Could not replace the loader: " + win32_error(::GetLastError());
+        ::MoveFileExW(previous.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool loader_outdated(const release_info& latest, const std::string_view own_version)
+{
+    release_version published;
+    release_version own;
+    return !latest.loader.url.empty() && parse_release_version(latest.tag, published) &&
+           parse_release_version(own_version, own) && compare_versions(published, own) > 0;
+}
+
+// Removes the previous loader once the process that ran from it has gone.
+void remove_previous_loader(const std::filesystem::path& self)
+{
+    const auto previous = with_suffix(self, L".old");
+    for (int attempt = 0; attempt < 20; ++attempt)
+    {
+        if (::DeleteFileW(previous.c_str()) || ::GetLastError() == ERROR_FILE_NOT_FOUND)
+            return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
 }
 
 enum class wait_result
@@ -890,10 +1284,17 @@ std::optional<failure> launch(const std::atomic<bool>& cancelled, const progress
             return failure{L"Steam was not found.",
                            L"Install Steam or start CS2 once so its install path is registered."};
 
-        report(20, L"Starting Counter-Strike 2", L"Steam is launching the game.");
+        report(20, L"Opening Steam", L"Asking Steam to start the game.");
         std::wstring error;
-        if (!start_process(*steam, L"-applaunch 730", steam->parent_path(), error))
+        // A running Steam only takes the request from a process with the same rights.
+        if (!start_process(*steam, L"-applaunch 730", steam->parent_path(), rights_matching(find_process(L"steam.exe")),
+                           nullptr, error))
             return failure{L"Could not start Counter-Strike 2.", std::move(error)};
+
+        // Steam that never shows up is reported by the wait for the game below, which has the clearer message.
+        if (wait_until(k_steam_timeout, [] { return find_process(L"steam.exe").has_value(); }, 20, 24, cancelled,
+                       report, L"Opening Steam", L"Waiting for Steam to start.") == wait_result::cancelled)
+            return cancelled_failure();
 
         report(25, L"Waiting for Counter-Strike 2", L"Steam is starting the game.");
         const auto result = wait_until(
@@ -956,9 +1357,12 @@ std::optional<failure> launch(const std::atomic<bool>& cancelled, const progress
     if (!find_process(L"cs2.exe"))
         return failure{L"Counter-Strike 2 closed.", L"The game exited before PASTA could start."};
 
-    if (find_process(L"pasta.exe"))
+    if (const auto running = find_process(L"pasta.exe"))
     {
-        report(100, L"PASTA is already running.", L"Press Insert in game to open the menu.");
+        // Left open by a failed start: it is only waiting for its message to be read.
+        if (process_has_dialog(*running))
+            return failure{L"PASTA is showing a message.", L"Read it and close it, then try again."};
+        report(100, L"PASTA is already running", L"Press Insert in game to open the menu.");
         return std::nullopt;
     }
 
@@ -970,33 +1374,84 @@ std::optional<failure> launch(const std::atomic<bool>& cancelled, const progress
 
     report(94, L"Starting PASTA", L"Launching pasta.exe.");
     std::wstring error;
-    if (!start_process(pasta, L"", pasta.parent_path(), error))
+    // PASTA needs no more rights than the game has, and cannot read the game with fewer.
+    unique_handle process;
+    if (!start_process(pasta, L"", pasta.parent_path(), rights_matching(process_id), &process, error))
         return failure{L"Could not start PASTA.", std::move(error)};
 
-    report(100, L"PASTA is running.", L"Press Insert in game to open the menu.");
+    report(97, L"Starting PASTA", L"Making sure it stays open.");
+    switch (confirm_start(process.get(), k_confirm_timeout, cancelled))
+    {
+        case start_result::exited:
+            return failure{L"PASTA closed right after starting.",
+                           L"Try again. If it keeps happening, check that your antivirus is not blocking pasta.exe."};
+        case start_result::reported_problem:
+            return failure{L"PASTA could not start.", L"It opened a message with the reason. Close it, then try again."};
+        case start_result::cancelled:
+            // Too late to cancel: PASTA is up. Say so instead of claiming it was never started.
+            report(100, L"PASTA was started", L"Press Insert in game to open the menu.");
+            return std::nullopt;
+        case start_result::running:
+            break;
+    }
+
+    report(100, L"PASTA is running", L"Press Insert in game to open the menu.");
     return std::nullopt;
 }
 
-std::optional<failure> prepare(const std::atomic<bool>& cancelled, const progress_report& report)
+void open_page(const std::wstring& url)
 {
+    if (url.empty())
+        return;
+    // Explorer hands an address to the default browser. Asking the shell directly from here would start a browser that
+    // is not open yet with administrator rights.
+    std::wstring windows(MAX_PATH, L'\0');
+    windows.resize(::GetWindowsDirectoryW(windows.data(), MAX_PATH));
+    std::wstring error;
+    std::ignore = start_process(std::filesystem::path(windows) / L"explorer.exe", L"\"" + url + L"\"", {},
+                                rights::normal, nullptr, error);
+}
+
+bool has_installed_copy()
+{
+    return !installed_pasta_path().empty();
+}
+
+bool restart_updated_loader(std::wstring& error)
+{
+    const auto self = executable_path();
+    if (start_process(self, k_updated_argument, self.parent_path(), rights::elevated, nullptr, error))
+        return true;
+    // The new file does not start: put back the one that did.
+    ::MoveFileExW(with_suffix(self, L".old").c_str(), self.c_str(), MOVEFILE_REPLACE_EXISTING);
+    return false;
+}
+
+prepare_result prepare(const std::atomic<bool>& cancelled, const progress_report& report,
+                       const bool update_loader)
+{
+    const auto self = executable_path();
+    if (!self.empty())
+        remove_previous_loader(self);
+
     report(2, L"Checking for updates", L"Contacting the PASTA release feed.");
     if (cancelled.load(std::memory_order_relaxed))
-        return cancelled_failure();
+        return {cancelled_failure()};
     if (find_process(L"pasta.exe"))
     {
-        report(100, L"PASTA is already running.", L"Close it before checking for updates.");
-        return std::nullopt;
+        report(100, L"PASTA is already running", L"Close it before checking for updates.");
+        return {.warning = true};
     }
 
     const auto install_directory = pasta_install_directory();
     if (install_directory.empty())
-        return failure{L"Could not find the Documents folder.",
-                       L"Automatic setup needs Documents to install pasta.exe."};
+        return {failure{L"Could not find the Documents folder.",
+                       L"Automatic setup needs Documents to install pasta.exe."}};
 
     std::error_code directory_error;
     std::filesystem::create_directories(install_directory, directory_error);
     if (directory_error)
-        return failure{L"Could not create the PASTA folder.", widen_utf8(directory_error.message())};
+        return {failure{L"Could not create the PASTA folder.", widen_utf8(directory_error.message())}};
 
     const auto target = install_directory / L"pasta.exe";
     const auto version_file = install_directory / L"version.txt";
@@ -1015,46 +1470,81 @@ std::optional<failure> prepare(const std::atomic<bool>& cancelled, const progres
     if (!fetch_latest_release(latest, update_error, cancelled))
     {
         if (cancelled.load(std::memory_order_relaxed))
-            return cancelled_failure();
+            return {cancelled_failure()};
         if (local_exists)
         {
             report(100, L"Update check failed", L"Using installed PASTA. " + update_error);
-            return std::nullopt;
+            return {.warning = true};
         }
-        return failure{L"Could not check for PASTA updates.", update_error + public_note};
+        return {failure{L"Could not check for PASTA updates.", update_error + public_note}};
     }
 
     if (cancelled.load(std::memory_order_relaxed))
-        return cancelled_failure();
+        return {cancelled_failure()};
+
+    // The loader goes first: a new PASTA may need a new loader. Failing here never stops PASTA itself from updating.
+    std::wstring loader_error;
+    if (update_loader && !self.empty() && loader_outdated(latest, PASTA_LOADER_VERSION))
+    {
+        report(6, L"Updating the loader", L"Downloading " + widen_utf8(latest.tag) + L".");
+        const auto downloaded = with_suffix(self, L".download");
+        if (download_release_file(latest.loader, downloaded, L"Updating the loader", cancelled, report,
+                                  loader_error))
+        {
+            if (replace_running_file(downloaded, self, with_suffix(self, L".old"), loader_error))
+            {
+                report(100, L"Loader updated", L"Restarting the loader.");
+                return {.restart_loader = true};
+            }
+            ::DeleteFileW(downloaded.c_str());
+        }
+        if (cancelled.load(std::memory_order_relaxed))
+            return {cancelled_failure()};
+    }
+    const auto report_ready = [&](std::wstring status, std::wstring detail)
+    {
+        if (!loader_error.empty())
+        {
+            status = L"Loader update failed";
+            detail = L"PASTA is ready. " + loader_error;
+        }
+        report(100, std::move(status), std::move(detail));
+    };
+
     if (!needs_install(latest, local_tag, local_exists))
     {
-        report(100, L"PASTA is up to date", L"Build " + widen_utf8(latest.tag) + L".");
-        return std::nullopt;
+        report_ready(L"PASTA is up to date", L"Build " + widen_utf8(latest.tag) + L".");
+        return {.warning = !loader_error.empty()};
     }
 
     const auto display_tag = widen_utf8(latest.tag);
     report(6, L"Update available", L"Downloading " + display_tag + L".");
     const auto temporary = install_directory / L"pasta.exe.download";
-    if (!download_pasta(latest.download_url, temporary, target, latest.tag, latest.size, cancelled, report,
-                        update_error))
+    bool installed = download_release_file(latest.pasta, temporary, L"Downloading PASTA " + display_tag, cancelled, report,
+                                           update_error);
+    if (installed && !::MoveFileExW(temporary.c_str(), target.c_str(),
+                                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        update_error = L"Could not replace pasta.exe: " + win32_error(::GetLastError());
+        ::DeleteFileW(temporary.c_str());
+        installed = false;
+    }
+    if (!installed)
     {
         if (cancelled.load(std::memory_order_relaxed))
-            return cancelled_failure();
+            return {cancelled_failure()};
         if (local_exists)
         {
             report(100, L"Update failed", L"Using installed PASTA. " + update_error);
-            return std::nullopt;
+            return {.warning = true};
         }
-        return failure{L"Could not download PASTA.", update_error + public_note};
+        return {failure{L"Could not download PASTA.", update_error + public_note}};
     }
 
-    if (!write_version_tag(version_file, latest.tag))
-    {
-        report(100, L"PASTA updated", L"Build " + display_tag + L" is ready.");
-        return std::nullopt;
-    }
-
-    report(100, L"PASTA updated", L"Build " + display_tag + L" is ready.");
-    return std::nullopt;
+    // Without the marker the next start only downloads the same build again.
+    std::ignore = write_version_tag(version_file, latest.tag);
+    report_ready(L"PASTA updated", L"Build " + display_tag + L" is ready.");
+    return {.warning = !loader_error.empty(), .notes = std::move(latest.notes),
+            .notes_page = std::move(latest.page)};
 }
 } // namespace loader
