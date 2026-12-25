@@ -814,7 +814,7 @@ void color_row(const char* label, render::draw::rgba& color);
 
 void humanizer_preview(int amount, int smoothing, const config::combat_profile::humanizer_settings& settings);
 
-void settings_popup(ImVec2 anchor_min, ImVec2 anchor_max, int rows, callback_ref callback);
+void settings_popup(const char* label, ImVec2 anchor_min, ImVec2 anchor_max, int rows, callback_ref callback);
 
 void settings_popup_row(const char* label, int rows, callback_ref callback);
 

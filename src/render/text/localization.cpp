@@ -184,6 +184,7 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Activation", "Активация"},
         {"Activation Mode", "Режим активации"},
         {"Hold", "По удержанию"},
+        {"On", "Включено"},
         {"Always On", "Всегда"},
         {"Toggle", "Переключение"},
         {"Damage Override", "Переопределение урона"},

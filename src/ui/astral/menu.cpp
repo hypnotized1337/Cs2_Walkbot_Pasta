@@ -5,6 +5,7 @@
 #include <ui/menu/internal.hpp>
 #include <ui/overlay/overlay.hpp>
 #include <ui/astral/icons.hpp>
+#include <config/settings.hpp>
 #include <ui/astral/draw.hpp>
 #include <ui/astral/widgets.hpp>
 #include <render/fonts.hpp>
@@ -165,7 +166,12 @@ void menu_t::draw_astral(float display_width, float display_height)
         reset_content_animation();
     };
     static constexpr astral::icon_id icons[]{astral::icon_id::mouse, astral::icon_id::crosshair, astral::icon_id::eye,
-        astral::icon_id::person, astral::icon_id::lightning, astral::icon_id::gear, astral::icon_id::code};
+        astral::icon_id::person, astral::icon_id::lightning, astral::icon_id::gear, astral::icon_id::folder};
+    // Pages whose whole feature hangs on one switch wear a dot while it is on, so the state shows from any page.
+    const bool running[k_page_count]{config::combat_settings.global.aimbot_enabled,
+                                     config::combat_settings.global.triggerbot_enabled,
+                                     config::visual_settings.m_player.enabled,
+                                     config::general_settings.m_walk_bot.enabled};
     for (int i = 0; i < k_page_count; ++i)
     {
         ImGui::PushID(i);
@@ -199,10 +205,23 @@ void menu_t::draw_astral(float display_width, float display_height)
             draw->AddLine(center + ImVec2{-half, 20}, center + ImVec2{half, 20},
                           IM_COL32(255, 255, 255, static_cast<int>(255.0f * active)), 2.0f);
         }
+        const auto running_id = ImGui::GetID("running");
+        const auto running_target = running[i] ? 1.0f : 0.0f;
+        const auto running_held = storage->GetFloat(running_id, running_target);
+        const auto lit = running_held + (running_target - running_held) * blend;
+        storage->SetFloat(running_id, lit);
+        if (lit > 0.01f)
+        {
+            // The dark rim keeps the dot apart from the glyph it overlaps.
+            const auto dot = center + ImVec2{12.0f, -9.0f};
+            draw->AddCircleFilled(dot, 4.2f * lit, shade(0.34f), 16);
+            draw->AddCircleFilled(dot, 2.6f * lit, packed(accent), 16);
+        }
         if (hover)
         {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("%s  (Ctrl+%d)", render::localization::tr(k_page_names[i]), i + 1);
+            ImGui::SetTooltip("%s  (Ctrl+%d)%s%s", render::localization::tr(k_page_names[i]), i + 1,
+                              running[i] ? "  \xC2\xB7  " : "", running[i] ? render::localization::tr("On") : "");
         }
         ImGui::PopID();
     }
