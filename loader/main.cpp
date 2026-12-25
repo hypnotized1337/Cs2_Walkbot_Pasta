@@ -2,6 +2,7 @@
 #include "gfx/device.h"
 #include "gfx/renderer.h"
 #include "launcher.hpp"
+#include "resources.h"
 #include "ui/ui.h"
 
 #include <windows.h>
@@ -23,11 +24,9 @@ namespace {
 
 constexpr wchar_t kWindowClass[] = L"PastaLoaderWindow";
 constexpr wchar_t kInstanceMutex[] = L"Local\\PastaLoader.SingleInstance";
-constexpr int kMaxPanelWidth = 372;
-constexpr int kMaxPanelHeight = 236;
 constexpr int kMargin = 26;
-constexpr int kWindowWidth = kMaxPanelWidth + kMargin * 2;
-constexpr int kWindowHeight = kMaxPanelHeight + kMargin * 2;
+constexpr int kWindowWidth = (int)app::kPanelWidth + kMargin * 2;
+constexpr int kWindowHeight = (int)app::kPanelHeight + kMargin * 2;
 
 enum class load_phase {
     idle,
@@ -45,6 +44,9 @@ std::wstring g_detail;
 int g_progress = 0;
 bool g_cancelling = false;
 bool g_update_failed = false;
+std::wstring g_idle_status;
+std::wstring g_idle_detail;
+app::Notice g_idle_notice = app::Notice::none;
 std::thread g_worker;
 
 struct WindowState {
@@ -100,6 +102,9 @@ app::ViewState snapshot() {
     view.detail = g_detail;
     view.progress = g_progress;
     view.cancelling = g_cancelling;
+    view.idleStatus = g_idle_status;
+    view.idleDetail = g_idle_detail;
+    view.idleNotice = g_idle_notice;
     return view;
 }
 
@@ -108,9 +113,10 @@ void worker_main() {
 
     const std::scoped_lock lock(g_state_mutex);
     if (g_cancel.load(std::memory_order_relaxed)) {
+        // Back to the launcher; the Updates row still shows the last update check result.
         g_phase = load_phase::idle;
-        g_status = L"Load cancelled";
-        g_detail = L"Nothing was started.";
+        g_status.clear();
+        g_detail.clear();
         g_progress = 0;
         g_cancelling = false;
         return;
@@ -125,7 +131,7 @@ void worker_main() {
     } else {
         g_phase = load_phase::success;
         g_status = L"PASTA is running";
-        g_detail = L"Launch complete. Closing automatically.";
+        g_detail = L"Press Insert in game to open the menu.";
         g_progress = 100;
     }
 }
@@ -152,6 +158,18 @@ void update_worker() {
         g_progress = 0;
         g_update_failed = true;
     } else {
+        // Keep the check result for the launcher Updates row. A failed check or a download that gave up is not fatal
+        // when an installed copy exists, so it returns to idle as an amber notice instead of an error screen.
+        if (g_status.empty()) {
+            g_idle_status.clear();
+            g_idle_detail.clear();
+            g_idle_notice = app::Notice::none;
+        } else {
+            g_idle_status = g_status;
+            g_idle_detail = g_detail;
+            g_idle_notice = g_status == L"PASTA is up to date" || g_status == L"PASTA updated" ? app::Notice::ok
+                                                                                            : app::Notice::warning;
+        }
         g_phase = load_phase::idle;
         g_status.clear();
         g_detail.clear();
@@ -210,6 +228,76 @@ void request_cancel() {
     }
 }
 
+// Hidden test hook: `-preview <name>` fills the shared state without starting a worker, so each screen can be
+// captured with `-shot`. It is never used by a normal launch.
+void apply_preview(const std::wstring& name) {
+    const std::scoped_lock lock(g_state_mutex);
+    g_cancel.store(false, std::memory_order_relaxed);
+    g_phase = load_phase::idle;
+    g_status.clear();
+    g_detail.clear();
+    g_progress = 0;
+    g_cancelling = false;
+    g_update_failed = false;
+    g_idle_status.clear();
+    g_idle_detail.clear();
+    g_idle_notice = app::Notice::none;
+
+    if (name == L"idle") {
+        g_idle_status = L"PASTA is up to date";
+        g_idle_detail = L"Build v1.4.2.";
+        g_idle_notice = app::Notice::ok;
+    } else if (name == L"idle-warn") {
+        g_idle_status = L"Update check failed";
+        g_idle_detail = L"Using installed PASTA. The GitHub release repository must be public for automatic downloads.";
+        g_idle_notice = app::Notice::warning;
+    } else if (name == L"checking") {
+        g_phase = load_phase::updating;
+        g_status = L"Checking for updates";
+        g_detail = L"Contacting the PASTA release feed.";
+        g_progress = 2;
+    } else if (name == L"downloading") {
+        g_phase = load_phase::updating;
+        g_status = L"Downloading PASTA";
+        g_detail = L"Downloading build v1.4.2.";
+        g_progress = 62;
+    } else if (name == L"running") {
+        g_phase = load_phase::running;
+        g_status = L"Waiting for Counter-Strike 2 (12s)";
+        g_detail = L"Waiting for the game window.";
+        g_progress = 44;
+    } else if (name == L"running-modules") {
+        g_phase = load_phase::running;
+        g_status = L"Waiting for Counter-Strike 2 to load (118s)";
+        g_detail = L"Checking client.dll and the other game modules.";
+        g_progress = 71;
+    } else if (name == L"running-long") {
+        g_phase = load_phase::running;
+        g_status = L"Counter-Strike 2 is already running and the game modules are still loading";
+        g_detail = L"Waiting for the game window. If the game is starting for the first time, this can take up to "
+                   L"three minutes while Counter-Strike 2 loads its modules.";
+        g_progress = 8;
+    } else if (name == L"success") {
+        g_phase = load_phase::success;
+        g_status = L"PASTA is running";
+        g_detail = L"Press Insert in game to open the menu.";
+        g_progress = 100;
+    } else if (name == L"failure") {
+        g_phase = load_phase::failure;
+        g_status = L"Could not check for PASTA updates.";
+        g_detail = L"The GitHub release repository must be public for automatic downloads. Check your network "
+                   L"connection, then try again.";
+        g_update_failed = true;
+    } else if (name == L"failure-long") {
+        g_phase = load_phase::failure;
+        g_status = L"Could not download PASTA.";
+        g_detail = L"The update download stopped before it finished. Check the network connection, then try again. "
+                   L"The GitHub release repository must be public for automatic downloads. If the problem continues, "
+                   L"start PASTA manually from Documents\\PASTA.";
+        g_update_failed = true;
+    }
+}
+
 void update_mouse(HWND window, const LPARAM lparam) {
     if (!g_state) return;
     const POINT point = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
@@ -223,6 +311,12 @@ void update_mouse(HWND window, const LPARAM lparam) {
         track.hwndTrack = window;
         if (TrackMouseEvent(&track)) g_state->trackingMouse = true;
     }
+}
+
+POINT screen_point(HWND window, const LPARAM lparam) {
+    POINT point = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+    ClientToScreen(window, &point);
+    return point;
 }
 
 LRESULT CALLBACK window_proc(const HWND window, const UINT message, const WPARAM wparam, const LPARAM lparam) {
@@ -247,15 +341,12 @@ LRESULT CALLBACK window_proc(const HWND window, const UINT message, const WPARAM
         g_state->mousePressed = true;
         update_mouse(window, lparam);
         {
+            // Any part of the panel that is not a control moves the window.
             const core::Rect panel = g_state->app.panelRect();
-            const float scale = g_state->scale > 0.f ? g_state->scale : 1.f;
-            const float x = (float)GET_X_LPARAM(lparam) / scale;
-            const float y = (float)GET_Y_LPARAM(lparam) / scale;
-            if (panel.w > 0.f && y >= panel.y && y < panel.y + app::kTitleBarHeight && x < panel.r() - 38.f) {
+            if (panel.contains(g_state->input.mouse) && !ui::over_control(g_state->input.mouse)) {
                 g_state->dragging = true;
-                GetCursorPos(&g_state->dragCursor);
+                g_state->dragCursor = screen_point(window, lparam);
                 GetWindowRect(window, &g_state->dragWindow);
-                SetCapture(window);
             }
         }
         return 0;
@@ -270,7 +361,8 @@ LRESULT CALLBACK window_proc(const HWND window, const UINT message, const WPARAM
         return 0;
 
     case WM_CAPTURECHANGED:
-        if (g_state) {
+        // Also sent when this window captures again while it already holds the capture; that is not a loss.
+        if (g_state && (HWND)lparam != window) {
             g_state->dragging = false;
             g_state->mouseDown = false;
         }
@@ -280,8 +372,7 @@ LRESULT CALLBACK window_proc(const HWND window, const UINT message, const WPARAM
         if (!g_state) return 0;
         update_mouse(window, lparam);
         if (g_state->dragging && (wparam & MK_LBUTTON)) {
-            POINT cursor = {};
-            GetCursorPos(&cursor);
+            const POINT cursor = screen_point(window, lparam);
             const int dx = cursor.x - g_state->dragCursor.x;
             const int dy = cursor.y - g_state->dragCursor.y;
             SetWindowPos(window, nullptr, g_state->dragWindow.left + dx, g_state->dragWindow.top + dy, 0, 0,
@@ -305,7 +396,8 @@ LRESULT CALLBACK window_proc(const HWND window, const UINT message, const WPARAM
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
-bool parse_command_line(std::wstring& shotPath, bool& headless, float& shotAfter) {
+bool parse_command_line(std::wstring& shotPath, bool& headless, float& shotAfter, std::wstring& preview,
+                        float& previewScale) {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return false;
@@ -319,6 +411,11 @@ bool parse_command_line(std::wstring& shotPath, bool& headless, float& shotAfter
             wchar_t* end = nullptr;
             const double value = std::wcstod(argv[++i], &end);
             if (end && end != argv[i] && value > 0.0) shotAfter = (float)value;
+        } else if (std::wcscmp(argv[i], L"-preview") == 0 && i + 1 < argc) {
+            preview = argv[++i];
+        } else if (std::wcscmp(argv[i], L"-scale") == 0 && i + 1 < argc) {
+            const double value = std::wcstod(argv[++i], nullptr);
+            if (value >= 1.0 && value <= 4.0) previewScale = (float)value;
         }
     }
 
@@ -361,7 +458,9 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
     g_state = &state;
 
     std::wstring shotPath;
-    parse_command_line(shotPath, state.headless, state.shotAfter);
+    std::wstring preview;
+    float previewScale = 0.f;
+    parse_command_line(shotPath, state.headless, state.shotAfter, preview, previewScale);
     state.wantShot = state.headless && !shotPath.empty();
     state.shotPath = shotPath;
 
@@ -372,6 +471,9 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
     windowClass.lpfnWndProc = window_proc;
     windowClass.hInstance = module;
     windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    windowClass.hIcon = LoadIconW(module, MAKEINTRESOURCEW(IDI_PASTA));
+    windowClass.hIconSm = (HICON)LoadImageW(module, MAKEINTRESOURCEW(IDI_PASTA), IMAGE_ICON,
+                                            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     windowClass.lpszClassName = kWindowClass;
     if (!RegisterClassExW(&windowClass)) {
         g_state = nullptr;
@@ -396,9 +498,11 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
     }
 
     // GetDpiForSystem can still report 96 while the created window is already on a 150% monitor. Use the window's DPI
-    // and resize the physical surface around the fixed 96-DPI design used by the transplanted UI.
+    // and render at its physical size: the layout stays in 96-DPI units, but glyphs and edges are drawn at full
+    // resolution instead of being stretched.
     const UINT windowDpi = GetDpiForWindow(state.window);
     state.scale = (std::max)(1.f, (float)windowDpi / 96.f);
+    if (state.headless && previewScale > 0.f) state.scale = previewScale;
     windowWidth = (int)std::lround((float)kWindowWidth * state.scale);
     windowHeight = (int)std::lround((float)kWindowHeight * state.scale);
     if (windowWidth != kWindowWidth || windowHeight != kWindowHeight) {
@@ -407,8 +511,8 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
         SetWindowPos(state.window, nullptr, scaledX, scaledY, windowWidth, windowHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    if (!state.device.create(state.window, kWindowWidth, kWindowHeight, state.scale) ||
-        !state.renderer.create(state.device.dev()) || !state.app.init(state.device.dev())) {
+    if (!state.device.create(state.window, windowWidth, windowHeight) ||
+        !state.renderer.create(state.device.dev()) || !state.app.init(state.device.dev(), state.scale)) {
         MessageBoxW(state.window, L"Could not initialize the PASTA interface.", L"PASTA", MB_ICONERROR | MB_OK);
         state.app.shutdown();
         state.renderer.destroy();
@@ -419,6 +523,10 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
         CoUninitialize();
         return 1;
     }
+
+    // `-preview` is a test hook for `-shot` captures only. Without a capture it is ignored, so a normal launch
+    // always runs the real update check.
+    if (state.headless && !preview.empty()) apply_preview(preview);
 
     if (!state.headless) {
         ShowWindow(state.window, showCommand == SW_SHOWMINIMIZED ? SW_SHOWNORMAL : showCommand);
@@ -477,10 +585,12 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, const int showCo
             else start_loading();
         }
         if (actions.cancel) request_cancel();
+        if (actions.close) state.app.requestClose();
         if (state.app.closeRequested()) g_cancel.store(true, std::memory_order_relaxed);
 
         state.device.beginFrame();
-        state.renderer.render(state.device.ctx(), ui::dl(), kWindowWidth, kWindowHeight, state.app.fadeAlpha());
+        state.renderer.render(state.device.ctx(), ui::dl(), kWindowWidth, kWindowHeight, state.app.fadeAlpha(),
+                              state.scale);
         state.device.present(true);
 
         if (state.wantShot && state.elapsed >= state.shotAfter) {

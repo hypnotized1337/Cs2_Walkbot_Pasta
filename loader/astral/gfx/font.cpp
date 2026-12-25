@@ -46,8 +46,9 @@ int Font::decode(const char* text, int& i) {
     return '?';
 }
 
-bool Font::create(ID3D11Device* dev, const wchar_t* family, float size, int weight) {
+bool Font::create(ID3D11Device* dev, const wchar_t* family, float size, int weight, float scale) {
     m_dev = dev;
+    m_raster = scale;
     m_size = size;
 
     IDWriteFactory* f = dwrite();
@@ -81,8 +82,9 @@ bool Font::create(ID3D11Device* dev, const wchar_t* family, float size, int weig
     return finishSetup();
 }
 
-bool Font::createFromMemory(ID3D11Device* dev, const void* data, size_t size, float pixelSize) {
+bool Font::createFromMemory(ID3D11Device* dev, const void* data, size_t size, float pixelSize, float scale) {
     m_dev = dev;
+    m_raster = scale;
     m_size = pixelSize;
 
     IDWriteInMemoryFontFileLoader* loader = memoryLoader();
@@ -177,7 +179,7 @@ const Glyph* Font::glyph(uint32_t codepoint) {
     DWRITE_GLYPH_OFFSET zeroOffset = {};
     DWRITE_GLYPH_RUN run = {};
     run.fontFace = m_face;
-    run.fontEmSize = m_size;
+    run.fontEmSize = m_size * m_raster;
     run.glyphCount = 1;
     run.glyphIndices = &gi;
     run.glyphAdvances = &zeroAdvance;
@@ -206,10 +208,10 @@ const Glyph* Font::glyph(uint32_t codepoint) {
                     g.v0 = (float)ay / m_atlasH;
                     g.u1 = (float)(ax + w) / m_atlasW;
                     g.v1 = (float)(ay + h) / m_atlasH;
-                    g.w = (float)w;
-                    g.h = (float)h;
-                    g.bearingX = (float)bounds.left;
-                    g.bearingY = (float)bounds.top;
+                    g.w = (float)w / m_raster;
+                    g.h = (float)h / m_raster;
+                    g.bearingX = (float)bounds.left / m_raster;
+                    g.bearingY = (float)bounds.top / m_raster;
                 }
             }
         }

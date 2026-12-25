@@ -67,6 +67,10 @@ public:
 
     void text(Font* font, const Vec2& pos, const Col& c, const char* txt, float tracking = 0.f, int len = -1);
 
+    // Fades and shifts everything drawn since vertex `first`, so a whole screen can arrive as one piece.
+    size_t mark() const { return m_vtx.size(); }
+    void fadeFrom(size_t first, float alpha, float dy);
+
     const std::vector<Vertex>& vertices() const { return m_vtx; }
     const std::vector<uint32_t>& indices() const { return m_idx; }
     const std::vector<Cmd>& commands() const { return m_cmds; }

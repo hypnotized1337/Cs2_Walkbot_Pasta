@@ -50,13 +50,16 @@ float sdSegment(float2 p, float2 a, float2 b) {
 }
 
 float4 ps_main(PSIn i) : SV_Target {
+    // Shapes are laid out in 96-DPI units while SV_POSITION is in physical pixels. fwidth() keeps every edge one
+    // physical pixel wide at any scale.
+    float2 pos = i.pos.xy * uScreen.w;
     float4 sampled = tex0.Sample(smp0, i.uv);
 
-    float boxD  = sdRoundBox(i.pos.xy - i.shape.xy, i.shape.zw, i.style.x);
+    float boxD  = sdRoundBox(pos - i.shape.xy, i.shape.zw, i.style.x);
     float ringD = abs(boxD + i.style.z * 0.5) - i.style.z * 0.5;
     float boxAA = max(fwidth(boxD), 0.0001);
 
-    float2 rel  = i.pos.xy - i.shape.xy;
+    float2 rel  = pos - i.shape.xy;
     float dist  = length(rel);
     float arcD  = abs(dist - i.style.x) - i.style.z * 0.5;
     float arcAA = max(fwidth(arcD), 0.0001);
@@ -68,10 +71,10 @@ float4 ps_main(PSIn i) : SV_Target {
 
     if (mode == 6) {
     } else if (mode == 7) {
-        float d = sdSegment(i.pos.xy, i.shape.xy, i.shape.zw) - i.style.x;
+        float d = sdSegment(pos, i.shape.xy, i.shape.zw) - i.style.x;
         a *= saturate(0.5 - d / max(fwidth(d), 0.0001));
     } else if (mode == 8) {
-        float2 q = float2(i.pos.x, i.shape.w - abs(i.pos.y - i.shape.w));
+        float2 q = float2(pos.x, i.shape.w - abs(pos.y - i.shape.w));
         float d = sdSegment(q, i.shape.xy, i.shape.zw) - i.style.x;
         a *= saturate(0.5 - d / max(fwidth(d), 0.0001));
     } else if (mode == 4) {
@@ -200,7 +203,7 @@ bool Renderer::ensureBuffers(size_t vtxCount, size_t idxCount) {
 }
 
 void Renderer::render(ID3D11DeviceContext* ctx, const DrawList& list, int screenW, int screenH,
-                      float globalAlpha) {
+                      float globalAlpha, float scale) {
     const auto& vtx = list.vertices();
     const auto& idx = list.indices();
     if (vtx.empty() || idx.empty()) return;
@@ -216,7 +219,7 @@ void Renderer::render(ID3D11DeviceContext* ctx, const DrawList& list, int screen
         ctx->Unmap(m_ib, 0);
     }
     if (SUCCEEDED(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) {
-        float data[4] = { 1.f / (float)screenW, 1.f / (float)screenH, globalAlpha, 0.f };
+        float data[4] = { 1.f / (float)screenW, 1.f / (float)screenH, globalAlpha, 1.f / scale };
         memcpy(map.pData, data, sizeof(data));
         ctx->Unmap(m_cb, 0);
     }
@@ -241,10 +244,10 @@ void Renderer::render(ID3D11DeviceContext* ctx, const DrawList& list, int screen
         if (cmd.clip.w <= 0.f || cmd.clip.h <= 0.f) continue;
 
         D3D11_RECT scissor;
-        scissor.left = (LONG)cmd.clip.x;
-        scissor.top = (LONG)cmd.clip.y;
-        scissor.right = (LONG)std::ceil(cmd.clip.r());
-        scissor.bottom = (LONG)std::ceil(cmd.clip.b());
+        scissor.left = (LONG)(cmd.clip.x * scale);
+        scissor.top = (LONG)(cmd.clip.y * scale);
+        scissor.right = (LONG)std::ceil(cmd.clip.r() * scale);
+        scissor.bottom = (LONG)std::ceil(cmd.clip.b() * scale);
         ctx->RSSetScissorRects(1, &scissor);
 
         ID3D11ShaderResourceView* srv = cmd.srv;
