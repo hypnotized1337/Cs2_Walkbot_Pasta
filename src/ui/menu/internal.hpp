@@ -529,8 +529,8 @@ void clipped_row_text(const std::string_view text, const ImVec4 color = k_text_m
 
 void end_row();
 
-// Opt-in row tooltips. The Walk Bot page opens one scope over its cards; with no scope open, begin_row and end_row
-// behave exactly as before, so no other page can gain a tooltip or lose a cursor position from this.
+// Opt-in row tooltips. Each settings page opens one scope over its cards; with no scope open, begin_row and end_row
+// add nothing. The texts are in page_tips.cpp, and in walk_bot_page.cpp for that page.
 //
 // `panels` is the chain of open settings popups, innermost first, and is empty for a card row. It exists because a
 // label alone is ambiguous: "Distance" is a rear-defense radius on one card and a knife reach on another.

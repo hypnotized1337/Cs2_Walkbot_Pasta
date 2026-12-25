@@ -138,6 +138,7 @@ private:
         float urgency{}; // check: 0 a far corner (slow, calm hand) .. 1 right at it (quick)
         int part{};      // fight: the config::combat_profile::aim_part bit of `point`
         foundation::vec3 velocity{}; // fight: how `point` moves against the eye, zero without prediction
+        foundation::vec3 lead{};     // fight: how far `point` is ahead of the enemy
     };
 
     // ---- reading the game
@@ -153,6 +154,8 @@ private:
             react,  // hit by someone unseen: turn roughly towards where it came from, keep walking
             knife,  // close enemy: draw the knife, walk at it and secondary-attack
             rear,   // enemy behind: turn at once and engage with its own aim/weapon settings
+            hold,   // the enemy went behind cover: stand and watch the spot it left
+            blind,  // flashed: no aim, no shot, a few steps back
         };
         kind what{kind::none};
         gaze view{};
@@ -163,6 +166,11 @@ private:
         int weapon{};              // rear: 0 primary, 1 knife
     };
     [[nodiscard]] combat_plan combat(const player_state& player, clock::time_point now);
+    // Blinded: backwards, away from `from`, towards cover when some is near.
+    void step_back(const simulation::nav_graph& graph, const player_state& player, const foundation::vec3& from,
+                   clock::time_point now);
+    [[nodiscard]] bool step_is_safe(const simulation::nav_graph& graph, const player_state& player,
+                                    const foundation::vec3& direction) const;
     // The sniper scope: one secondary-attack tap puts it up while the own aim fights; after the target dies the knife
     // key is pressed to leave the scope, and the primary slot is drawn again straight away for the next target.
     void servo_scope(clock::time_point now);
@@ -171,8 +179,10 @@ private:
     void handle_knife(const player_state& player, const combat_plan& plan, clock::time_point now);
     void handle_rear(const player_state& player, const combat_plan& plan, clock::time_point now);
     // Draws the weapon the knife feature put away once the engagement is over.
-    void restore_knife_weapon(clock::time_point now);
+    void restore_knife_weapon(const player_state* player, clock::time_point now);
     void draw_prediction(render::draw::draw_list& draw_list) const; // render thread
+    // Show Prediction: predicts every enemy, with the walk bot on or off. Sends no input.
+    void preview_predictions(clock::time_point now);
     // A fight needs a gun that can shoot: draws one when something else is in hand and reloads an empty one.
     void ready_weapon(const player_state& player, clock::time_point now);
     void press_reload(clock::time_point now);
@@ -281,7 +291,7 @@ private:
     clock::time_point m_knife_release{};
     // The auto knife / rear-defense knife switches a gun away; this draws it back when the engagement ends.
     bool m_knife_restore{};
-    std::uint16_t m_knife_restore_key{'1'};
+    std::uintptr_t m_knife_restore_weapon{}; // the gun in hand before the knife
     clock::time_point m_knife_restore_at{};
     int m_knife_restore_attempts{};
     // Per enemy, where it was first observed and whether it has moved since. A target that moved at any point is
@@ -411,21 +421,44 @@ private:
     walk_logic::target_motion m_motion{};
     std::shared_ptr<const std::vector<game::player_snapshot>> m_motion_world{};
     clock::time_point m_motion_at{};
-    // The newest prediction, for the overlay: the movement worker writes it, the render thread copies it under the lock.
+    // Show Prediction: one guess per living enemy and world sample, whatever the walk bot does. The movement worker
+    // writes the list, the render thread copies it under the lock.
     struct prediction_view
     {
-        std::shared_ptr<const std::vector<game::player_snapshot>> players{};
         std::uintptr_t pawn{};
         foundation::vec3 offset{};
+        bool measured{};    // the two errors below mean something
+        float error_with{}; // average miss of the prediction, in units
+        float error_without{};
+    };
+    struct prediction_frame
+    {
+        std::shared_ptr<const std::vector<game::player_snapshot>> players{};
+        std::vector<prediction_view> enemies{};
         float lead{}; // seconds
         clock::time_point at{};
     };
+    struct prediction_track
+    {
+        walk_logic::target_motion motion{};
+        walk_logic::prediction_meter meter{};
+    };
+    std::unordered_map<std::uintptr_t, prediction_track> m_prediction_tracks{};
+    std::shared_ptr<const std::vector<game::player_snapshot>> m_prediction_world{};
     mutable std::mutex m_prediction_mutex{};
-    prediction_view m_prediction_view{};
+    prediction_frame m_prediction_frame{};
     std::uintptr_t m_fight_react_target{}; // the enemy being registered before the fight starts
     clock::time_point m_fight_react_until{};
     clock::time_point m_react_until{};
     foundation::vec3 m_react_point{};
+    foundation::vec3 m_step_back{};       // the way back while blinded
+    clock::time_point m_step_back_next{}; // when it is checked again
+    // The enemy that was fought and went out of sight: where it was last seen. Never where it is now.
+    std::uintptr_t m_lost_target{};
+    foundation::vec3 m_lost_point{};  // the hitbox aimed at
+    clock::time_point m_lost_at{};
+    bool m_blind{};
+    clock::time_point m_blind_since{};
     float m_evade_side{1.0f};
     clock::time_point m_evade_next{}; // how soon the evade side may flip again (both sides blocked)
 
@@ -458,8 +491,10 @@ private:
     std::uint32_t m_route_seed{};
     float m_route_lane{};
     float m_route_corner_margin{10.0f};
-    // A tapped key is held for a few frames, then released here.
+    // A tapped key is held for a few frames, then released here. Only a key Auto Buy typed holds the movement while
+    // it is down; a slot or reload tap from another automation must not look like a purchase.
     std::uint16_t m_tapped_key{};
+    bool m_buy_tap{};
     clock::time_point m_tapped_release{};
     std::uint64_t m_life{}; // counts spawns (CS2 keeps the same pawn across lives)
     std::uint64_t m_bought_life{};
@@ -479,7 +514,6 @@ private:
         releasing,
         waiting,
         verifying,
-        engaged,
         return_release,
         return_verify,
         reload_verify,
@@ -494,15 +528,12 @@ private:
     clock::time_point m_auto_switch_started{};
     clock::time_point m_auto_switch_action_at{};
     clock::time_point m_auto_switch_verify_at{};
-    clock::time_point m_auto_switch_return_at{};
     clock::time_point m_auto_switch_next_attempt{};
     clock::time_point m_auto_switch_owner_grace_until{};
     int m_auto_switch_attempts{};
     std::uintptr_t m_auto_switch_nudged{};
     // The main weapon a switch left behind. It is drawn again (and reloaded) once nobody is around.
-    std::uintptr_t m_auto_switch_home{};
-    std::uint32_t m_auto_switch_home_type{};
-    std::uint16_t m_auto_switch_home_slot{};
+    clock::time_point m_auto_switch_switched_at{}; // to the pistol; the way back waits Switch Back from here
     int m_auto_switch_home_attempts{};
     clock::time_point m_auto_switch_engaged_at{};
     bool m_auto_switch_stand_down{};

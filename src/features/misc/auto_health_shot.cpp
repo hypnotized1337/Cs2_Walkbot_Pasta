@@ -1,5 +1,6 @@
 #include <stdafx.hpp>
 #include <features/misc/misc.hpp>
+#include <features/misc/gun_record.hpp>
 #include <foundation/identity.hpp>
 #include <features/misc/walk_bot_logic.hpp>
 #include <features/aimbot/aimbot.hpp>
@@ -44,9 +45,8 @@ constexpr auto k_cooldown = std::chrono::seconds(5);
 // ages out instead of leaving the last selected pawn behind.
 constexpr auto k_engage_window = std::chrono::milliseconds(250);
 constexpr int k_draw_attempts = 4;
-constexpr int k_primary_attempts = 2; // taps at slot 1 before a sidearm-only restore is accepted
-constexpr int k_restore_attempts = 4; // two at slot 1, then two at slot 2
-constexpr std::uint16_t k_primary_key{'1'};
+constexpr int k_first_attempts = 2;   // taps at the chosen gun before any other firearm is accepted
+constexpr int k_restore_attempts = 4; // two at the chosen gun, then two more at the pistol if no gun is known
 constexpr std::uint16_t k_pistol_key{'2'};
 
 // Input may only go to a focused game with no Vesta menu, chat or console in the way. The combat worker already
@@ -458,11 +458,12 @@ void auto_health_shot_t::tick()
         }
         case phase::restoring:
         {
-            // The game normally switches back to the previous weapon by itself. Slot 1 is asked for first; a sidearm
-            // already in hand is accepted after both primary taps, so a player without a primary is not left waiting.
-            const bool main = walk_logic::main_weapon_type(held);
+            // The game normally switches back to the previous weapon by itself, but that one may be empty: the live
+            // ammo record says which gun belongs in the hand. After both taps at it any firearm is accepted.
+            const auto gun = best_gun();
+            const bool chosen = gun.weapon && game::local_player().weapon() == gun.weapon;
             const bool firearm = game::rules::is_firearm(held);
-            if (main || (firearm && m_attempts >= k_primary_attempts))
+            if (chosen || (firearm && m_attempts >= k_first_attempts))
             {
                 if (release_all())
                 {
@@ -504,7 +505,7 @@ void auto_health_shot_t::tick()
             }
             if (now < m_next_action)
                 break;
-            const auto slot_key = m_attempts < k_primary_attempts ? k_primary_key : k_pistol_key;
+            const auto slot_key = gun.weapon || m_attempts < k_first_attempts ? gun.key : k_pistol_key;
             if (send_key(m_slot, slot_key, true))
             {
                 ++m_attempts;

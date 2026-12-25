@@ -801,6 +801,7 @@ void walk_bot_t::reset_state()
     m_knife_next_attack = {};
     m_knife_release = {};
     m_knife_restore = false;
+    m_knife_restore_weapon = 0;
     m_knife_restore_at = {};
     m_knife_restore_attempts = 0;
     {
@@ -893,7 +894,7 @@ void walk_bot_t::reset_state()
     m_motion_world.reset();
     {
         std::scoped_lock lock(m_prediction_mutex);
-        m_prediction_view = {};
+        m_prediction_frame = {};
     }
     m_recoil_follow.reset();
     m_fight_react_target = 0;
@@ -902,6 +903,13 @@ void walk_bot_t::reset_state()
     m_react_point = {};
     m_evade_side = 1.0f;
     m_evade_next = {};
+    m_step_back = {};
+    m_step_back_next = {};
+    m_prediction_tracks.clear();
+    m_prediction_world.reset();
+    m_lost_target = 0;
+    m_blind = false;
+    m_blind_since = {};
 
     m_prefire_point = {};
     m_prefire_valid = false;
@@ -969,6 +977,7 @@ void walk_bot_t::release_tapped_key(const bool now_anyway)
     {
         (void)platform::windows::bound_input().key(m_tapped_key, false);
         m_tapped_key = 0;
+        m_buy_tap = false;
     }
 }
 

@@ -738,10 +738,7 @@ void humanizer_preview(int amount, int smoothing, const config::combat_profile::
     const auto local = std::fmod(elapsed, cycle);
     const auto cycle_index = static_cast<int>(elapsed / cycle);
     const auto progress = local <= reaction ? 0.0f : std::clamp((local - reaction) / duration, 0.0f, 1.0f);
-    const auto gravity = std::clamp(settings.gravity / 9.0f, 0.15f, 2.25f);
-    const auto eased = 1.0f - std::pow(1.0f - progress, gravity);
     const auto bend = (settings.curve - 0.5f) * 38.0f * h;
-    const auto damping = std::clamp(settings.damping, 0.0f, 1.0f);
     const auto wind = settings.wind * 0.85f * h;
     const auto overshoot_cycle = (cycle_index * 37) % 100 < static_cast<int>(settings.overshoot_chance);
     const auto overshoot = overshoot_cycle ? settings.overshoot_amount * 34.0f * h : 0.0f;
@@ -751,7 +748,7 @@ void humanizer_preview(int amount, int smoothing, const config::combat_profile::
         const auto overshoot_shape = t < 0.78f ? std::sin(t / 0.78f * 1.5707963f) : 1.0f - (t - 0.78f) / 0.22f;
         const auto x = std::lerp(left.x, right.x, t) + overshoot * overshoot_shape;
         const auto arc = settle * bend;
-        const auto oscillation = std::sin(t * 18.0f + 0.7f) * wind * std::pow(1.0f - t, 0.35f + damping * 2.5f);
+        const auto oscillation = std::sin(t * 18.0f + 0.7f) * wind * std::pow(1.0f - t, 2.5f);
         const auto micro = std::sin(t * 71.0f + 1.9f) * settings.jitter * 1.4f * h * settle;
         return ImVec2{x, std::lerp(left.y, right.y, t) - arc + oscillation + micro};
     };
@@ -768,7 +765,7 @@ void humanizer_preview(int amount, int smoothing, const config::combat_profile::
     draw->AddCircleFilled(right, 1.7f, IM_COL32(232, 235, 244, 180), 16);
     for (int tail = 8; tail >= 0; --tail)
     {
-        const auto t = std::max(0.0f, eased - tail * (0.012f + damping * 0.01f));
+        const auto t = std::max(0.0f, progress - tail * 0.02f);
         const auto alpha = static_cast<int>(28 + (8 - tail) * 18);
         draw->AddCircleFilled(path_point(t), tail == 0 ? 2.8f : 1.4f, IM_COL32(214, 226, 255, alpha), 16);
     }

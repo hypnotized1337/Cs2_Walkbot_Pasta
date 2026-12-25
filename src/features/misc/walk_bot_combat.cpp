@@ -172,6 +172,43 @@ template<typename visible_fn>
 }
 } // namespace
 
+void walk_bot_t::preview_predictions(const clock::time_point now)
+{
+    const auto players = game::world().players();
+    if (!players || players == m_prediction_world)
+        return; // once per world sample
+    m_prediction_world = players;
+    const auto snapshot = config::get_runtime_snapshot();
+    const auto own = game::local_player().pawn();
+    const auto& world = simulation::collision();
+    prediction_frame frame{players, {}, 0.0f, now};
+    frame.lead =
+        static_cast<float>(std::clamp(snapshot->general.m_walk_bot.aim_prediction_max_ms, 10, 100)) * 0.001f;
+    std::erase_if(m_prediction_tracks, [&](const auto& track)
+                  { return std::ranges::none_of(*players, [&](const auto& other)
+                                                { return other.pawn == track.first && other.health > 0; }); });
+    for (const auto& other : *players)
+    {
+        if (other.health <= 0 || !other.pawn || other.pawn == own || !game::local_player().is_enemy(other.team))
+            continue;
+        auto& track = m_prediction_tracks[other.pawn];
+        const auto flags = game::bound_memory().process.load<std::uint32_t>(
+            other.pawn + SCHEMA("C_BaseEntity", "m_fFlags"_id));
+        track.motion.observe(other.pawn, other.origin, other.velocity, (flags & 1u) != 0u, other.simulation_time);
+        auto moved = track.motion.displacement(frame.lead);
+        // Nobody runs through a wall.
+        constexpr foundation::vec3 k_waist{0.0f, 0.0f, 40.0f};
+        if (world.valid() && moved.length() > 0.5f)
+            if (const auto hit = world.trace_ray(other.origin + k_waist, other.origin + k_waist + moved); hit.hit)
+                moved = moved * std::clamp(hit.fraction - 0.1f, 0.0f, 1.0f);
+        track.meter.sample(other.pawn, other.simulation_time, other.origin, moved, frame.lead);
+        frame.enemies.push_back({other.pawn, moved, track.meter.ready(), track.meter.with_prediction(),
+                                 track.meter.without()});
+    }
+    std::scoped_lock lock(m_prediction_mutex);
+    m_prediction_frame = std::move(frame);
+}
+
 // What a player does about enemies. One in sight (inside the 106 degree view, nothing in between, not spawn-protected)
 // is fought: the feet stop and the view goes onto the chosen hitbox with the walk bot's own hand, the autofire shoots. A
 // spawn-protected one close by is watched and walked round sideways at a distance until it can be fought. A hit from
@@ -191,6 +228,29 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
     const auto players = game::world().players();
     if (!players)
         return {};
+    // Blinded, a player sees nobody: no aim and no shot, whatever the memory says. In the air or on a ladder the way
+    // goes on, there is nothing better to do with the feet.
+    const bool blind =
+        cfg.react_to_flashes && walk_logic::flash_blind(game::local_player().flash_alpha(), m_blind);
+    if (blind && !m_blind)
+        m_blind_since = now;
+    m_blind = blind;
+    if (blind)
+    {
+        m_rear_target = 0;
+        m_knife_target = 0;
+        m_knife_locked = false;
+        m_react_until = {};
+        // Whoever is there once the picture is back has to be noticed again first.
+        m_fight_react_target = 0;
+        if (!player.on_ground || player.on_ladder)
+            return {};
+        combat_plan plan{};
+        plan.what = combat_plan::kind::blind;
+        const auto yaw = player.view.y * std::numbers::pi_v<float> / 180.0f;
+        plan.target = player.origin + foundation::vec3{std::cos(yaw), std::sin(yaw), 0.0f} * 200.0f;
+        return plan;
+    }
     const auto& world = simulation::collision();
     const auto game_time = game::local_player().game_time();
     const auto respawn_grace = std::chrono::milliseconds(std::clamp(cfg.auto_knife_respawn_grace_ms, 0, 5000));
@@ -323,7 +383,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
     const auto engage = [&](const game::player_snapshot& other, const aim_choice& aim)
     {
         gaze view{gaze::mode::fight, aim.point, 0.0f, 0.0f, aim.part};
-        if (cfg.aim_prediction || cfg.aim_prediction_show)
+        if (cfg.aim_prediction)
         {
             if (m_motion_world != players || !m_motion.tracks(other.pawn))
             {
@@ -336,27 +396,31 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             // The world is sampled 64 times a second and the view shows a move about a frame after it is sent.
             constexpr auto k_view_delay = 0.008f;
             const auto age = std::chrono::duration<float>(now - m_motion_at).count();
+            // A turn on its way to this enemy ends later: aim where the enemy is by then. The lead shrinks as the turn
+            // finishes, so the crosshair arrives on the enemy and not in front of it.
+            const bool turning = m_turn_active && m_turn_point.distance(aim.point) < 96.0f;
+            const auto turn_left = turning ? m_turn_duration * (1.0f - m_turn_progress) : 0.0f;
             const auto lead =
-                std::clamp(age + k_view_delay, 0.0f, static_cast<float>(cfg.aim_prediction_max_ms) * 0.001f);
+                std::clamp(age + k_view_delay + turn_left, 0.0f, static_cast<float>(cfg.aim_prediction_max_ms) * 0.001f);
             auto moved = m_motion.displacement(lead);
             // Nobody runs through a wall.
             if (world.valid() && moved.length() > 0.5f)
                 if (const auto hit = world.trace_ray(aim.point, aim.point + moved); hit.hit)
                     moved = moved * std::clamp(hit.fraction - 0.1f, 0.0f, 1.0f);
-            if (!in_sight(aim.point + moved))
-                moved = {};
-            if (cfg.aim_prediction)
-            {
-                view.point = aim.point + moved;
-                view.velocity = m_motion.velocity() - player.velocity;
-            }
-            if (cfg.aim_prediction_show)
-            {
-                std::scoped_lock lock(m_prediction_mutex);
-                m_prediction_view = {players, other.pawn, moved, lead, now};
-            }
+            // Running for cover: aim at the last bit of the way that is still in sight.
+            for (int i = 0; i < 4 && !in_sight(aim.point + moved); ++i)
+                moved = i < 3 ? moved * 0.5f : foundation::vec3{};
+            view.point = aim.point + moved;
+            view.velocity = m_motion.velocity() - player.velocity;
+            view.lead = moved;
         }
-        return combat_plan{combat_plan::kind::engage, view, {}};
+        m_lost_target = other.pawn;
+        m_lost_point = aim.point;
+        m_lost_at = now;
+        combat_plan plan{combat_plan::kind::engage, view, {}};
+        plan.enemy = other.pawn;
+        plan.target = other.origin;
+        return plan;
     };
 
     const game::player_snapshot* fight = nullptr;
@@ -608,6 +672,13 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             return engage(*fight, fight_aim);
         }
     }
+    // An enemy that went behind cover is remembered by the spot it left, for as long as it lives and the time lasts.
+    const auto lost_time = std::chrono::milliseconds(std::clamp(cfg.lost_ms, 500, 5000));
+    if (m_lost_target && (!cfg.lost_enemy || !cfg.aim || now - m_lost_at >= lost_time ||
+                          std::ranges::none_of(*players, [&](const auto& other)
+                                               { return other.pawn == m_lost_target && other.health > 0 &&
+                                                        !other.invulnerable; })))
+        m_lost_target = 0;
     // The enemy just fought stays the target for a moment after a sight line flickers (an arm, a box edge), so the
     // view does not jump between it and a corner every tick.
     if (cfg.aim && m_fight_target && now - m_fight_seen_at < std::chrono::milliseconds(300))
@@ -631,7 +702,8 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                     }
                 }
     }
-    else
+    // While its spot is watched it keeps its place: no second reaction time when it peeks again, and the scope stays up.
+    else if (!m_lost_target || m_lost_target != m_fight_target)
     {
         m_fight_target = 0;
         m_fight_react_target = 0;
@@ -695,6 +767,13 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
     }
     if (now < m_react_until)
         return {combat_plan::kind::react, {gaze::mode::fight, m_react_point, 0.0f}, {}};
+    if (m_lost_target && player.on_ground && !player.on_ladder)
+    {
+        combat_plan plan{};
+        plan.what = combat_plan::kind::hold;
+        plan.view = {gaze::mode::check, m_lost_point, 0.0f, 1.0f};
+        return plan;
+    }
     return {};
 }
 } // namespace features::misc

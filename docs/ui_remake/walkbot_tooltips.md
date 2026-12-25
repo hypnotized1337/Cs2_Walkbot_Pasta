@@ -32,17 +32,17 @@ then the ones around it, then the bare label.
 | Multi-Point | Head Scale | How far out from the head centre its points spread. |
 | Multi-Point | Body Scale | How far out from the chest centre its points spread. |
 | Multi-Point | Limbs Scale | How far out from the limb centres their points spread. |
-| (card row) | Target Prediction (Beta) | Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it. |
-| Target Prediction (Beta) | Max Lead (ms) | The furthest ahead it may aim. Lower is safer against sudden stops. |
-| Target Prediction (Beta) | Show Prediction | Draws where the enemy being fought is expected to be. Also works with the prediction itself off. |
+| (card row) | Target Prediction | Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it. |
+| Target Prediction | Max Lead (ms) | The furthest ahead it may aim. It uses only the time the hand still needs to get there. Lower is safer against sudden stops. |
+| Target Prediction | Show Prediction | Draws where every enemy will be, Max Lead ahead, and how far the guess misses. Always on, also with the Walk Bot off. |
 | Show Prediction | Style | The predicted body as a skeleton or as a box around it. |
 | Show Prediction | Color | Color of the predicted body and its label. |
 | (card row) | Autofire (Triggerbot Settings) | Fires when the bot's own aim is on a target, using the Triggerbot tab's settings. |
-| (card row) | Spray Mode (Beta) | Holds the trigger on SMGs, rifles and machine guns instead of one press per shot. |
-| Spray Mode (Beta) | Settle Before First Shot (ms) | The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair. |
-| Spray Mode (Beta) | Start Error | Aim error in degrees the lock must come inside before the spray may start. |
-| Spray Mode (Beta) | Keep Error | Aim error the lock may drift to while spraying; past it the spray releases. |
-| Spray Mode (Beta) | Spray Log (CSV) | Writes one CSV row per spray tick to Documents\PASTA\logs. A debug aid. |
+| (card row) | Spray Mode | Holds the trigger on SMGs, rifles and machine guns instead of one press per shot. |
+| Spray Mode | Settle Before First Shot (ms) | The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair. |
+| Spray Mode | Start Error | Aim error in degrees the lock must come inside before the spray may start. |
+| Spray Mode | Keep Error | Aim error the lock may drift to while spraying; past it the spray releases. |
+| Spray Mode | Spray Log (CSV) | Writes one CSV row per spray tick to Documents\PASTA\logs. A debug aid. |
 | (card row) | Rear Defense | Turns at once onto an enemy in the cone behind you, with its own aim settings and weapon. |
 | Rear Defense | Distance | How far behind you the cone reaches, in game units. |
 | Rear Defense | Rear FOV | Full width of the cone, centred on the back of the view. |
@@ -50,6 +50,9 @@ then the ones around it, then the bare label.
 | Rear Defense | Hitboxes | The hitboxes the rear hand may aim at. |
 | Rear Defense | Weapon | What it engages with: the firearm in hand or the knife slot. |
 | (card row) | React To Hits | When a hit lands from an enemy out of view, turns quickly toward the likely shooter — the nearest enemy that can see you — and fights once it is in view. |
+| (card row) | Remember Hidden Enemies | Stands and aims at the spot where the enemy it was fighting went out of sight. Off, it walks on. |
+| Remember Hidden Enemies | Remember For (ms) | How long it watches the spot. |
+| (card row) | React To Flashes | Fully blinded, it stops aiming and shooting and steps back until it can see again. |
 | (card row) | Show Route | Draws the route the bot is walking. |
 | Show Route | Route Color | The route line's colour. |
 | Show Route | Route Thickness | The route line's width in pixels. |
@@ -77,7 +80,7 @@ then the ones around it, then the bare label.
 | Auto Health Shot | Show Debug | Draws the Auto Health Shot state on screen. |
 | (card row) | Auto Weapon Switch | Swaps to a loaded weapon when the one in hand is empty, then swaps back after the switch-back time — held back while a fight is on. |
 | Auto Weapon Switch | Switch Delay | Waits this long after the weapon runs dry before switching. |
-| Auto Weapon Switch | Switch Back | Switches back after this long. 0 never switches back. |
+| Auto Weapon Switch | Switch Back | Goes back to the primary this long after the switch, once no enemy is in sight. 0 never goes back. |
 | Auto Weapon Switch | Primary Slot | The key that selects the primary firearm, sent to the game. |
 | Auto Weapon Switch | Pistol Slot | The key that selects the pistol, sent to the game. |
 | Auto Weapon Switch | Debug Log | Writes the Auto Weapon Switch decisions to the log. |

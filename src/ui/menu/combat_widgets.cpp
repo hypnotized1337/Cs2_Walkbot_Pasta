@@ -116,13 +116,11 @@ void humanizer_row(int& amount, int& smoothing, config::combat_profile::humanize
                            humanizer_preview(amount, smoothing, humanizer);
                            slider_row("Amount", amount, 0, 100, "%");
                            slider_row("Smoothing", smoothing, 0, 50);
-                           settings_popup_row("Motion", 4,
+                           settings_popup_row("Motion", 2,
                                               [&]
                                               {
-                                                  slider_row("Gravity", humanizer.gravity, 0.0f, 20.0f, "", 0.05f);
                                                   slider_row("Wind", humanizer.wind, 0.0f, 20.0f, "", 0.05f);
                                                   slider_row("Max Step", humanizer.max_step, 1.0f, 90.0f, "°", 0.5f);
-                                                  slider_row("Damping", humanizer.damping, 0.0f, 1.0f, "", 0.01f);
                                               });
                            settings_popup_row(
                                "Behavior", 7,

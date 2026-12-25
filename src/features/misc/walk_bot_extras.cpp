@@ -95,8 +95,8 @@ bool walk_bot_t::buy_holds_movement(const player_state& player) const
     const auto& cfg = snapshot->general.m_walk_bot;
     if (!cfg.auto_buy || buy_mode_now(cfg) != walk_settings::buy_deathmatch)
         return false;
-    // Keys still to type, or this life undecided while the buy window is open.
-    return !m_buy_queue.empty() || m_tapped_key != 0 ||
+    // Keys still to type, a buy key still down, or this life undecided while the buy window is open.
+    return !m_buy_queue.empty() || m_buy_tap ||
            (m_bought_life != m_life &&
             walk_logic::deathmatch_should_buy(player.immune, player.moved, player.has_main_weapon));
 }
@@ -138,6 +138,7 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
             return;
         const bool first = m_buy_first_key == clock::time_point{};
         tap_key(m_buy_queue.front());
+        m_buy_tap = m_tapped_key != 0;
         m_buy_queue.erase(m_buy_queue.begin());
         if (first)
         {

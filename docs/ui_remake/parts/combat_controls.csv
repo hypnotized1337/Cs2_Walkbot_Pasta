@@ -41,10 +41,8 @@ Aimbot,Global / Targeting / Humanizer,Preview,preview,@ui.preview.humanizer,deri
 Aimbot,Global / Targeting / Humanizer,Amount,slider,combat_global.aimbot_humanize,35,0,100,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,110
 Aimbot,Global / Targeting / Humanizer,Smoothing,slider,combat_global.aimbot_smoothing,5,0,50,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,111
 Aimbot,Global / Targeting / Humanizer,Motion settings,popup_button,@ui.popup.open.humanizer_motion,— (UI state only),,,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,112-119
-Aimbot,Global / Targeting / Humanizer / Motion,Gravity,slider,combat_global.aimbot_humanizer.gravity,9.0,0.0,20.0,Motion popup,src/ui/menu/combat_widgets.cpp,115
 Aimbot,Global / Targeting / Humanizer / Motion,Wind,slider,combat_global.aimbot_humanizer.wind,0.8,0.0,20.0,Motion popup,src/ui/menu/combat_widgets.cpp,116
 Aimbot,Global / Targeting / Humanizer / Motion,Max Step,slider,combat_global.aimbot_humanizer.max_step,24.0,1.0,90.0,Motion popup,src/ui/menu/combat_widgets.cpp,117
-Aimbot,Global / Targeting / Humanizer / Motion,Damping,slider,combat_global.aimbot_humanizer.damping,0.85,0.0,1.0,Motion popup,src/ui/menu/combat_widgets.cpp,118
 Aimbot,Global / Targeting / Humanizer,Behavior settings,popup_button,@ui.popup.open.humanizer_behavior,— (UI state only),,,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,120-131
 Aimbot,Global / Targeting / Humanizer / Behavior,Reaction Min,slider,combat_global.aimbot_humanizer.reaction_min_ms,25 ms,0,500,Behavior popup,src/ui/menu/combat_widgets.cpp,124
 Aimbot,Global / Targeting / Humanizer / Behavior,Reaction Max,slider,combat_global.aimbot_humanizer.reaction_max_ms,60 ms,0,750,Behavior popup,src/ui/menu/combat_widgets.cpp,125
@@ -105,10 +103,8 @@ Aimbot,Override / Targeting / Humanizer,Preview,preview,@ui.preview.humanizer,de
 Aimbot,Override / Targeting / Humanizer,Amount,slider,combat_overrides[*].aimbot_humanize,35,0,100,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,110
 Aimbot,Override / Targeting / Humanizer,Smoothing,slider,combat_overrides[*].aimbot_smoothing,5,0,50,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,111
 Aimbot,Override / Targeting / Humanizer,Motion settings,popup_button,@ui.popup.open.humanizer_motion,— (UI state only),,,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,112-119
-Aimbot,Override / Targeting / Humanizer / Motion,Gravity,slider,combat_overrides[*].aimbot_humanizer.gravity,9.0,0.0,20.0,Motion popup,src/ui/menu/combat_widgets.cpp,115
 Aimbot,Override / Targeting / Humanizer / Motion,Wind,slider,combat_overrides[*].aimbot_humanizer.wind,0.8,0.0,20.0,Motion popup,src/ui/menu/combat_widgets.cpp,116
 Aimbot,Override / Targeting / Humanizer / Motion,Max Step,slider,combat_overrides[*].aimbot_humanizer.max_step,24.0,1.0,90.0,Motion popup,src/ui/menu/combat_widgets.cpp,117
-Aimbot,Override / Targeting / Humanizer / Motion,Damping,slider,combat_overrides[*].aimbot_humanizer.damping,0.85,0.0,1.0,Motion popup,src/ui/menu/combat_widgets.cpp,118
 Aimbot,Override / Targeting / Humanizer,Behavior settings,popup_button,@ui.popup.open.humanizer_behavior,— (UI state only),,,Humanizer Profile popup,src/ui/menu/combat_widgets.cpp,120-131
 Aimbot,Override / Targeting / Humanizer / Behavior,Reaction Min,slider,combat_overrides[*].aimbot_humanizer.reaction_min_ms,25 ms,0,500,Behavior popup,src/ui/menu/combat_widgets.cpp,124
 Aimbot,Override / Targeting / Humanizer / Behavior,Reaction Max,slider,combat_overrides[*].aimbot_humanizer.reaction_max_ms,60 ms,0,750,Behavior popup,src/ui/menu/combat_widgets.cpp,125

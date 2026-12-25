@@ -517,10 +517,8 @@ static void from_json(const json& j, combat_profile::legit_checks& value)
 
 static void to_json(json& j, const combat_profile::humanizer_settings& value)
 {
-    j = json{{"gravity", value.gravity},
-             {"wind", value.wind},
+    j = json{{"wind", value.wind},
              {"max_step", value.max_step},
-             {"damping", value.damping},
              {"reaction_min_ms", value.reaction_min_ms},
              {"reaction_max_ms", value.reaction_max_ms},
              {"curve", value.curve},
@@ -532,10 +530,8 @@ static void to_json(json& j, const combat_profile::humanizer_settings& value)
 
 static void from_json(const json& j, combat_profile::humanizer_settings& value)
 {
-    read_field(j, "gravity", value.gravity);
     read_field(j, "wind", value.wind);
     read_field(j, "max_step", value.max_step);
-    read_field(j, "damping", value.damping);
     read_field(j, "reaction_min_ms", value.reaction_min_ms);
     read_field(j, "reaction_max_ms", value.reaction_max_ms);
     read_field(j, "curve", value.curve);
@@ -543,10 +539,8 @@ static void from_json(const json& j, combat_profile::humanizer_settings& value)
     read_field(j, "overshoot_amount", value.overshoot_amount);
     read_field(j, "jitter", value.jitter);
     read_field(j, "deadzone", value.deadzone);
-    value.gravity = std::clamp(value.gravity, 0.0f, 20.0f);
     value.wind = std::clamp(value.wind, 0.0f, 20.0f);
     value.max_step = std::clamp(value.max_step, 1.0f, 90.0f);
-    value.damping = std::clamp(value.damping, 0.0f, 1.0f);
     value.reaction_min_ms = std::clamp(value.reaction_min_ms, 0, 500);
     value.reaction_max_ms = std::clamp(value.reaction_max_ms, value.reaction_min_ms, 750);
     value.curve = std::clamp(value.curve, 0.0f, 1.0f);
@@ -1980,6 +1974,9 @@ static void to_json(json& j, const general_profile::walk_bot& w)
              {"rear_defense_smoothing", w.rear_defense_smoothing},
              {"rear_defense_weapon", w.rear_defense_weapon},
              {"react_to_hits", w.react_to_hits},
+             {"lost_enemy", w.lost_enemy},
+             {"lost_ms", w.lost_ms},
+             {"react_to_flashes", w.react_to_flashes},
              {"look", w.look},
              {"breakables", w.breakables},
              {"record_key", w.record_key},
@@ -2084,6 +2081,10 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     read_field(j, "rear_defense_weapon", w.rear_defense_weapon);
     w.rear_defense_weapon = std::clamp(w.rear_defense_weapon, 0, 1);
     read_field(j, "react_to_hits", w.react_to_hits);
+    read_field(j, "lost_enemy", w.lost_enemy);
+    read_field(j, "lost_ms", w.lost_ms);
+    w.lost_ms = std::clamp(w.lost_ms, 500, 5000);
+    read_field(j, "react_to_flashes", w.react_to_flashes);
     read_field(j, "breakables", w.breakables);
     read_field(j, "record_key", w.record_key);
     read_field(j, "auto_buy", w.auto_buy);

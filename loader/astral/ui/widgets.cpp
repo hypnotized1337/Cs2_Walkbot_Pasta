@@ -91,6 +91,21 @@ void card(const Rect& r) {
     dl().border(r.shrink(0.5f), t.border, 1.f, t.radius - 0.5f);
 }
 
+bool textLink(const char* name, const Rect& r, const char* label, const AlignH align) {
+    const uint32_t wid = id(name);
+    const bool result = clicked(wid, r);
+    const float hoverT = core::easeOutCubic(anim(wid, 0, hovered(wid, r) ? 1.f : 0.f, 16.f));
+    gfx::Font& font = fonts().detail;
+    const Col col = mix_col(theme().accent, theme().text, hoverT);
+    ui::text(font, r, label, col, align);
+
+    const float width = font.measure(label);
+    const float x = align == AlignH::Right ? r.r() - width : align == AlignH::Center ? r.center().x - width * 0.5f : r.x;
+    const float y = std::floor(r.center().y + 7.f);
+    dl().rect(Rect(x, y, width, 1.f), col.alpha(0.35f + 0.65f * hoverT));
+    return result;
+}
+
 bool button(const char* name, const Rect& r, const char* label, bool primary, bool enabled) {
     Theme& t = theme();
     const uint32_t wid = id(name);

@@ -35,12 +35,15 @@ PowerShell:
 - Use `-m`, not `/m`, in Git Bash: MSYS rewrites `/m` to `M:/`.
 - Close `pasta.exe` before linking. If the link fails with `LNK1168`, the old process still owns `build/bin/pasta.exe`.
 - Output: `build/bin/pasta.exe` (plus `pasta.pdb`). Build artifacts are ignored.
-- `pasta_loader` is a separate launcher target: `build/bin/pasta_loader.exe` requests administrator rights, checks
-  the public GitHub release feed against `%USERPROFILE%\Documents\PASTA\version.txt`, downloads a missing or newer
+- `pasta_loader` is a separate launcher target: `build/bin/pasta_loader.exe` requests administrator rights, checks the
+  public GitHub release feed against `%USERPROFILE%\Documents\PASTA\version.txt`, downloads a missing or newer
   `pasta.exe` into that folder with a progress page, then opens **Load** to start Steam/CS2, wait for the game
-  modules, and run the installed copy. If the feed is unreachable, an existing Documents copy (or a legacy
-  `pasta.exe` next to the loader) is still usable. It does not inject; build it with `--target pasta_loader` when
-  needed. Private release assets cannot be downloaded anonymously, so the release repository must be public.
+  modules, and run the installed copy. It starts Steam and PASTA with normal rights (as children of the desktop shell)
+  unless Steam or the game is elevated, checks that PASTA stays open, verifies downloads against the release asset's
+  SHA-256 digest, and replaces itself when a newer loader is published (not in Debug builds). If the feed is
+  unreachable, an existing Documents copy (or a legacy `pasta.exe` next to the loader) is still usable. It does not
+  inject; build it with `--target pasta_loader` when needed. Private release assets cannot be downloaded anonymously,
+  so the release repository must be public.
 - Pushing to `main` runs `.github/workflows/release.yml`, which builds and publishes both executables as a new release.
   `.github/workflows/build.yml` builds pull requests without publishing.
 - `debug-local` is the local Visual Studio 18 preset. It reuses `build/debug`. The `debug`, `release` and `profile`
@@ -97,6 +100,8 @@ Walk-bot invariants:
   reset or focus loss. The menu, aimbot, trigger and the player's own mouse win over walk-bot input. Never send
   input from the render thread. Gate on `render::menu_open()`, `render::combat_input_ready()`,
   `game::input_bindings().text_entry_active()` and `game_window_in_front()`.
+- A feature that draws a gun asks `best_gun()` (`gun_record.hpp`) for the slot key; never hard-code slot 1 or 2. The
+  record locks itself and may be read from any thread.
 - `g_walk_autofire`, `g_walk_autofire_parts` and `g_walk_autofire_spray` are atomics shared with the aim/trigger
   code.
 
@@ -115,9 +120,67 @@ Walk-bot invariants:
   it in `src/config/settings.cpp` with clamps, then add the UI row in the matching `src/ui/menu/*` page. Keep the UI
   range and the JSON clamp in sync. New fields must survive missing keys and round-trip.
 - Do not commit `build/`, PDBs, logs or `.env` files. Do not edit generated files under `build/`.
-- There is no unit-test target yet. Verify with a compile and, when possible, a live run. State clearly when a
-  behavior was only compiled, not exercised in-game.
+- Verify with a compile, `pasta_checks` (see Recurring tasks) and, when possible, a live run. State clearly when a
+  behavior was only compiled or checked, not exercised in-game.
 - Work only in the repo. Do not rewrite user configs or system settings unless the task asks for it.
+
+## Recurring tasks
+
+Git Bash, from the repository root, with `CMAKE` set as under Build.
+
+**Build and check a change.** Look for a running copy first (`tasklist | grep -i pasta`). Never kill it: ask the user to
+close it.
+
+```bash
+"$CMAKE" --build build/debug --config Debug --target vesta pasta_checks -- -m -v:m 2>&1 | grep -E "error|warning C|->"
+./build/bin/pasta_checks.exe | grep -E "FAIL|failed"
+```
+
+- `tools/checks/main.cpp` holds the checks. Put decisions in pure code (`walk_bot_logic.hpp`) so they can be checked
+  there; add a check with every new decision and config field.
+- A new `.cpp` file must be listed in `CMakeLists.txt`.
+- Before a release also build Release once (`--preset release` uses VS 2022; locally configure another folder with the
+  VS 18 generator). Both trees write to `build/bin`, so build Debug last.
+
+**Add a setting.** All of these, or it is half done:
+
+1. Field with its default and a comment in `src/config/misc.hpp` (or `combat.hpp`, `visuals.hpp`). New behaviour starts off.
+2. Write, read and clamp in `src/config/settings.cpp`.
+3. Row on the page in `src/ui/menu/`, with the same range as the clamp. Update the card's or popup's row count.
+4. Tooltip: `k_walk_tips` in `walk_bot_page.cpp` plus the same line in `docs/ui_remake/walkbot_tooltips.md`, or
+   `page_tips.cpp` for the other pages.
+5. Russian label in `src/render/text/localization.cpp`.
+6. Decide whether the walk bot presets own it (`src/config/walk_presets.hpp`: `with_preset` and `current_preset`).
+7. Save and load check in `tools/checks/main.cpp`.
+8. If it needs a game value, check that the value is really read: some are only read while another feature is on
+   (`src/game/state/local.cpp`).
+
+**Add walk bot state.** Reset it in `reset_state()`, and in the new-life block of `tick()` if it must not outlive a
+death. Every early `return` in `tick()` has to leave the movement keys and `g_walk_autofire` in a known state.
+
+**Look at the menu or loader without the game.**
+
+```bash
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/screenshots/capture.ps1 -Output <folder>
+__COMPAT_LAYER=RunAsInvoker ./build/bin/pasta_loader.exe -preview idle-notes -shot out.bmp -t 0.9 -scale 1.5
+./build/bin/pasta_screenshots.exe --bmp out.bmp out.png
+```
+
+Loader previews: `idle`, `idle-new`, `idle-notes`, `idle-warn`, `checking`, `downloading`, `running`, `running-modules`,
+`running-long`, `success`, `failure`, `failure-long`. Leave out `-Output` to replace the README images.
+
+**Let the user try it.** They have two copies: `Documents\PASTA\pasta.exe` is the last release (what the loader starts),
+`build\bin\pasta.exe` is the local build. Say which one to run: close PASTA with End, start CS2, run
+`.\build\bin\pasta.exe`. The version at the bottom of the menu does not tell them apart before a release.
+
+**Publish.** Only when the user says so.
+
+1. Write `.github/release-notes/<next version>.md`: short plain bullets under `###` headings. The loader shows them.
+2. Update the README and its images. Give an image a new name when it changes a lot (browsers cache by name).
+3. Commit and push `main`. The workflow raises the patch version and publishes. A push of only README/docs, or a head
+   commit with `[skip release]`, publishes nothing.
+4. Watch it with `gh run watch`, then `git pull --ff-only` for the version commit.
+5. Keep `auto-pistol` identical to `main`. Leave the `screenshot-tool` branch alone.
 
 ## Verification
 

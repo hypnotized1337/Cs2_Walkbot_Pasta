@@ -241,10 +241,12 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     // A turn is for a new spot only (the point moved in the world, not the angle drifting while walking past a fixed
     // spot): starting a new short turn every time the follow lagged a few degrees was the pulsing "shake" at walls.
     // A fight target is followed as it moves; only a big jump of it is a new turn.
-    const bool new_spot = target.point.distance(m_turn_point) > (fight ? 96.0f : rear ? 64.0f : 48.0f);
+    // The lead is left out: it shrinks during the turn, and that must not start another one.
+    const auto spot = target.point - target.lead;
+    const bool new_spot = spot.distance(m_turn_point) > (fight ? 96.0f : rear ? 64.0f : 48.0f);
     if (error_size > turn_threshold && new_spot)
     {
-        m_turn_point = target.point;
+        m_turn_point = spot;
         m_turn_active = true;
         m_turn_progress = 0.0f;
         m_turn_duration = rear ? std::lerp(0.06f, 0.45f, rear_smoothing)

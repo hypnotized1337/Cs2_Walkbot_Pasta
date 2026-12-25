@@ -18,15 +18,12 @@ using namespace walk_detail;
 // The same offset the aim used, not a second estimate. The body is the one the offset was computed for.
 void walk_bot_t::draw_prediction(render::draw::draw_list& draw_list) const
 {
-    prediction_view view{};
+    prediction_frame frame{};
     {
         std::scoped_lock lock(m_prediction_mutex);
-        view = m_prediction_view;
+        frame = m_prediction_frame;
     }
-    if (!view.players || clock::now() - view.at > std::chrono::milliseconds(100))
-        return; // no fight
-    const auto target = std::ranges::find(*view.players, view.pawn, &game::player_snapshot::pawn);
-    if (target == view.players->end() || !target->bones.is_valid())
+    if (!frame.players || clock::now() - frame.at > std::chrono::milliseconds(250))
         return;
     const auto snapshot = config::get_runtime_snapshot();
     const auto& cfg = snapshot->general.m_walk_bot;
@@ -36,13 +33,25 @@ void walk_bot_t::draw_prediction(render::draw::draw_list& draw_list) const
         const auto screen = camera.project(point);
         return camera.projection_valid(screen) ? std::optional{screen} : std::nullopt;
     };
-    prediction_overlay::draw(draw_list, target->bones, view.offset, cfg.aim_prediction_style, cfg.aim_prediction_color,
-                             project);
-    // The lead is a few hundredths of a second, so the shift is small; the numbers say how small.
-    if (const auto feet = project(target->origin + view.offset - foundation::vec3{0.0f, 0.0f, 6.0f}))
-        draw_list.add_text(feet->x + 8.0f, feet->y,
-                           std::format("+{:.0f} ms  {:.1f} u", view.lead * 1000.0f, view.offset.length()),
-                           render::fonts().menu_regular_12, cfg.aim_prediction_color, render::draw::text_style::shadowed);
+    for (const auto& view : frame.enemies)
+    {
+        const auto target = std::ranges::find(*frame.players, view.pawn, &game::player_snapshot::pawn);
+        if (target == frame.players->end() || !target->bones.is_valid())
+            continue;
+        prediction_overlay::draw(draw_list, target->bones, view.offset, cfg.aim_prediction_style,
+                                 cfg.aim_prediction_color, project);
+        const auto feet = project(target->origin + view.offset - foundation::vec3{0.0f, 0.0f, 6.0f});
+        if (!feet)
+            continue;
+        const auto label = [&](const float down, const std::string& text)
+        {
+            draw_list.add_text(feet->x + 8.0f, feet->y + down, text, render::fonts().menu_regular_12,
+                               cfg.aim_prediction_color, render::draw::text_style::shadowed);
+        };
+        label(0.0f, std::format("+{:.0f} ms  {:.0f} u", frame.lead * 1000.0f, view.offset.length()));
+        if (view.measured)
+            label(14.0f, std::format("miss {:.0f} u, without {:.0f} u", view.error_with, view.error_without));
+    }
 }
 
 void walk_bot_t::on_render(render::draw::draw_list& draw_list)
@@ -51,6 +60,8 @@ void walk_bot_t::on_render(render::draw::draw_list& draw_list)
     if (!snapshot)
         return;
     const auto& cfg = snapshot->general.m_walk_bot;
+    if (cfg.aim_prediction_show)
+        draw_prediction(draw_list);
     if (!cfg.enabled)
         return;
 
@@ -61,9 +72,6 @@ void walk_bot_t::on_render(render::draw::draw_list& draw_list)
             features::multipoint_overlay::draw(draw_list, *players, cfg.aim_hitboxes, true,
                                                cfg.aim_multipoint_config);
     }
-
-    if (cfg.aim_prediction_show)
-        draw_prediction(draw_list);
 
     // Recording: a red dot and REC in the top-left corner.
     bool recording{};

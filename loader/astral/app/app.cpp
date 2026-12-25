@@ -184,6 +184,8 @@ void App::shutdown() {
 }
 
 constexpr float kButtonHeight = 36.f;
+// Long enough to read the screen and still press Keep open.
+constexpr float kCloseAfter = 5.f;
 
 // Centred badge, title and wrapped detail: the shared layout of the update, success and failure screens.
 static void centred_message(const Rect& body, const float top, const std::string& title, const std::string& detail,
@@ -201,8 +203,102 @@ void App::cancelButton(const Rect& body, const ViewState& state, Actions& action
         actions.cancel = true;
 }
 
+struct NoteLines {
+    std::vector<std::string> text;
+    std::vector<bool> bullet; // whether the line starts a change
+    bool complete = true;     // false when something was left out
+};
+
+constexpr float kNoteLine = 16.f;
+constexpr float kNoteIndent = 10.f; // room for the bullet
+
+// The changes as wrapped lines. With `room` lines it keeps to whole changes and their first sentence; with none it
+// returns everything.
+static NoteLines note_lines(const std::vector<std::wstring>& notes, const float width, const size_t room) {
+    NoteLines result;
+    for (const std::wstring& note : notes) {
+        std::string text = to_utf8(note);
+        if (room > 0) {
+            if (const size_t end = text.find(". "); end != std::string::npos) {
+                text.resize(end + 1);
+                result.complete = false;
+            }
+        }
+        const auto lines = wrap_text(fonts().detail, text, width - kNoteIndent, room > 0 ? 2 : 100);
+        if (room > 0 && result.text.size() + lines.size() > room) {
+            result.complete = false;
+            break;
+        }
+        for (size_t k = 0; k < lines.size(); ++k) {
+            result.text.push_back(lines[k]);
+            result.bullet.push_back(k == 0);
+        }
+    }
+    return result;
+}
+
+static void draw_notes(const NoteLines& notes, const float x, const float y, const float width) {
+    draw_lines(fonts().detail, x + kNoteIndent, y, width - kNoteIndent, notes.text, kNoteLine, theme().textDim);
+    for (size_t i = 0; i < notes.bullet.size(); ++i)
+        if (notes.bullet[i]) dl().circle(Vec2(x + 2.5f, y + ((float)i + 0.5f) * kNoteLine), 1.6f, theme().accent);
+}
+
+static bool notes_page_link(const Rect& notice) {
+    const float width = fonts().detail.measure("What's new");
+    return textLink("loader.notes.page", Rect(notice.r() - 12.f - width, notice.y + 8.f, width, 22.f), "What's new",
+                    AlignH::Right);
+}
+
+// The home screen with the whole list of changes, in place of the game row.
+void App::allNotes(const Rect& body, const ViewState& state, Actions& actions) {
+    Theme& t = theme();
+    const Rect notice(body.x, body.y, body.w, body.h - kButtonHeight - 8.f);
+    dl().rect(notice, t.popup.alpha(0.55f), t.radius);
+    dl().border(notice.shrink(0.5f), t.border, 1.f, t.radius - 0.5f);
+
+    const float x = notice.x + 12.f;
+    const float width = notice.w - 24.f;
+    ui::text(fonts().body, Rect(x, notice.y, width - 80.f, 38.f),
+             fit_text(fonts().body, to_utf8(state.idleStatus), width - 80.f).c_str(), t.text);
+    if (notes_page_link(notice)) actions.openNotesPage = true;
+
+    const Rect list(x, notice.y + 36.f, width, std::floor((notice.h - 36.f - 28.f) / kNoteLine) * kNoteLine); // no half lines
+    const NoteLines notes = note_lines(state.idleNotes, width - 10.f, 0);
+    const float height = (float)notes.text.size() * kNoteLine;
+    const float furthest = std::max(0.f, height - list.h);
+    m_notesTarget = std::clamp(m_notesTarget - g().input.wheel * kNoteLine * 2.f, 0.f, furthest);
+    m_notesScroll = std::clamp(core::approach(m_notesScroll, m_notesTarget, 18.f, g().dt), 0.f, furthest);
+    if (std::fabs(m_notesScroll - m_notesTarget) < 0.3f) m_notesScroll = m_notesTarget;
+
+    dl().pushClip(list);
+    draw_notes(notes, x, list.y - m_notesScroll, width - 10.f);
+    dl().popClip();
+    if (furthest > 0.f) {
+        const Rect track(list.r() - 3.f, list.y, 3.f, list.h);
+        const float thumb = list.h * list.h / height;
+        dl().rect(track, t.frame.alpha(0.5f), 1.5f);
+        dl().rect(Rect(track.x, track.y + (track.h - thumb) * (m_notesScroll / furthest), track.w, thumb),
+                  t.accent.alpha(0.8f), 1.5f);
+    }
+
+    const float less = fonts().detail.measure("Show less");
+    if (textLink("loader.notes.less", Rect(x, notice.b() - 25.f, less, 20.f), "Show less", AlignH::Left)) {
+        m_notesOpen = false;
+        m_notesScroll = m_notesTarget = 0.f;
+    }
+}
+
 void App::screenIdle(const Rect& body, const ViewState& state, Actions& actions) {
     Theme& t = theme();
+    const auto loadButton = [&] {
+        if (button("loader.load", Rect(body.x, body.b() - kButtonHeight, body.w, kButtonHeight), "Load PASTA", true))
+            actions.load = true;
+    };
+    if (m_notesOpen && !state.idleNotes.empty()) {
+        allNotes(body, state, actions);
+        loadButton();
+        return;
+    }
 
     // Game row.
     const Rect icon(body.x, body.y, 42.f, 42.f);
@@ -215,9 +311,21 @@ void App::screenIdle(const Rect& body, const ViewState& state, Actions& actions)
     // Update notice: the last update check result stays here after the worker returns to idle.
     const bool warning = state.idleNotice == Notice::warning;
     const bool neutral = state.idleNotice == Notice::none;
-    const auto detail = wrap_text(fonts().detail, to_utf8(state.idleDetail), body.w - 50.f, 3);
-    const float noticeH = 38.f + (detail.empty() ? 0.f : (float)detail.size() * 16.f + 5.f);
-    const Rect notice(body.x, icon.b() + 16.f, body.w, noticeH);
+    const float textW = body.w - 50.f;
+    const float noticeTop = icon.b() + 16.f;
+    const bool news = !state.idleNotes.empty();
+    std::vector<std::string> detail;
+    NoteLines notes;
+    if (news) {
+        // As many whole changes as fit above the button, with a line left for "Show all".
+        const float room = body.b() - kButtonHeight - 8.f - noticeTop - 43.f;
+        notes = note_lines(state.idleNotes, textW, (size_t)(room / kNoteLine) - 1);
+    } else {
+        detail = wrap_text(fonts().detail, to_utf8(state.idleDetail), textW, 3);
+    }
+    const size_t rows = news ? notes.text.size() + (notes.complete ? 0u : 1u) : detail.size();
+    const float noticeH = 38.f + (rows == 0 ? 0.f : (float)rows * kNoteLine + 5.f);
+    const Rect notice(body.x, noticeTop, body.w, noticeH);
     dl().rect(notice, t.popup.alpha(0.55f), t.radius);
     dl().border(notice.shrink(0.5f), warning ? t.warn.alpha(0.28f) : t.border, 1.f, t.radius - 0.5f);
 
@@ -230,12 +338,23 @@ void App::screenIdle(const Rect& body, const ViewState& state, Actions& actions)
 
     const float noticeX = notice.x + 38.f;
     const std::string status =
-        neutral ? "Updates not checked" : fit_text(fonts().body, to_utf8(state.idleStatus), body.w - 50.f);
+        neutral ? "Updates not checked" : fit_text(fonts().body, to_utf8(state.idleStatus), textW);
     ui::text(fonts().body, Rect(noticeX, notice.y, body.w - 50.f, 38.f), status.c_str(), t.text);
-    draw_lines(fonts().detail, noticeX, notice.y + 32.f, body.w - 50.f, detail, 16.f, t.textDim);
-
-    if (button("loader.load", Rect(body.x, body.b() - kButtonHeight, body.w, kButtonHeight), "Load PASTA", true))
-        actions.load = true;
+    if (news) {
+        if (notes_page_link(notice)) actions.openNotesPage = true;
+        draw_notes(notes, noticeX, notice.y + 32.f, textW);
+        if (!notes.complete) {
+            const std::string label =
+                state.idleNotes.size() > 1 ? "Show all " + std::to_string(state.idleNotes.size()) + " changes" : "Show more";
+            const float y = notice.y + 30.f + (float)notes.text.size() * kNoteLine;
+            if (textLink("loader.notes.more", Rect(noticeX + kNoteIndent, y, fonts().detail.measure(label.c_str()), 20.f),
+                         label.c_str(), AlignH::Left))
+                m_notesOpen = true;
+        }
+    } else {
+        draw_lines(fonts().detail, noticeX, notice.y + 32.f, textW, detail, kNoteLine, t.textDim);
+    }
+    loadButton();
 }
 
 void App::screenUpdate(const Rect& body, const ViewState& state, Actions& actions) {
@@ -273,38 +392,25 @@ void App::screenUpdate(const Rect& body, const ViewState& state, Actions& action
 void App::screenLaunch(const Rect& body, const ViewState& state, Actions& actions) {
     Theme& t = theme();
 
-    // Waits end their status in "(12s)". Show that as its own column, so the title does not shift every second.
+    // Waits end their status in "(12s)". The checklist below times every step, so the title leaves it out.
     std::string status = to_utf8(state.status.empty() ? L"Starting PASTA" : state.status);
-    std::string elapsed;
-    if (const size_t open = status.rfind(" ("); open != std::string::npos && status.ends_with("s)")) {
-        elapsed = status.substr(open + 2, status.size() - open - 3);
-        status.resize(open);
-    }
-    const float elapsedW = elapsed.empty() ? 0.f : fonts().body.measure(elapsed.c_str()) + 14.f;
-    ui::text(fonts().title, Rect(body.x, body.y, body.w - elapsedW, 23.f),
-             fit_text(fonts().title, status, body.w - elapsedW).c_str(), t.text);
-    ui::text(fonts().body, Rect(body.x, body.y, body.w, 23.f), elapsed.c_str(), t.accent, AlignH::Right);
+    if (const size_t open = status.rfind(" ("); open != std::string::npos && status.ends_with("s)")) status.resize(open);
+    ui::text(fonts().title, Rect(body.x, body.y, body.w, 23.f), fit_text(fonts().title, status, body.w).c_str(),
+             t.text);
     draw_lines(fonts().detail, body.x, body.y + 25.f, body.w,
                wrap_text(fonts().detail, to_utf8(state.detail), body.w, 2), 16.f, t.textDim);
 
-    // `until` is the progress loader::launch() reports when the next step begins. Keep it in step with launcher.cpp.
-    struct Step {
-        const char* label;
-        int until;
-    };
-    constexpr Step steps[] = { { "Start Counter-Strike 2", 40 }, { "Open the game window", 64 },
-                               { "Load the game modules", 84 }, { "Start PASTA", 100 } };
+    constexpr const char* steps[kLaunchSteps] = { "Open Steam", "Start Counter-Strike 2", "Load the game modules",
+                                                  "Start PASTA" };
     constexpr float rowH = 24.f;
-    const float listTop = body.b() - kButtonHeight - 14.f - rowH * 4.f;
-    bool previousDone = true;
-    for (int i = 0; i < 4; ++i) {
-        const bool done = state.progress >= steps[i].until;
-        const bool current = previousDone && !done;
-        previousDone = done;
+    const float listTop = body.b() - kButtonHeight - 14.f - rowH * (float)kLaunchSteps;
+    for (size_t i = 0; i < kLaunchSteps; ++i) {
+        const bool done = i < state.step;
+        const bool current = i == state.step;
         const Rect row(body.x, listTop + (float)i * rowH, body.w, rowH);
         const Vec2 dot(row.x + 9.f, row.center().y);
 
-        if (i < 3)
+        if (i + 1 < kLaunchSteps)
             dl().line(Vec2(dot.x, dot.y + 10.f), Vec2(dot.x, dot.y + rowH - 10.f), 1.f,
                       done ? t.accent.alpha(0.5f) : t.borderLight);
         if (done) {
@@ -317,25 +423,36 @@ void App::screenLaunch(const Rect& body, const ViewState& state, Actions& action
             dl().arc(dot, 6.f, 1.2f, 0.f, core::kPi * 2.f, t.textDim.alpha(0.45f));
         }
         const Col label = current ? t.text : done ? t.textDim : t.textDim.alpha(0.65f);
-        ui::text(fonts().body, Rect(row.x + 28.f, row.y, row.w - 28.f, rowH), steps[i].label, label);
+        ui::text(fonts().body, Rect(row.x + 28.f, row.y, row.w - 28.f, rowH), steps[i], label);
+        // Below a second there is nothing worth timing: the step was already done, as with a running game.
+        if ((done || current) && state.stepSeconds[i] >= 1.f) {
+            const std::string took = std::to_string((int)state.stepSeconds[i]) + "s";
+            ui::text(fonts().body, row, took.c_str(), current ? t.accent : t.textDim, AlignH::Right);
+        }
     }
     cancelButton(body, state, actions);
 }
 
-void App::screenSuccess(const Rect& body, const ViewState& state) {
+void App::screenSuccess(const Rect& body, const ViewState& state, Actions& actions) {
     Theme& t = theme();
-    checkMark(Vec2(body.center().x, body.y + 62.f), 36.f, m_successT / 0.75f);
-    centred_message(body, body.y + 116.f, to_utf8(state.status.empty() ? L"PASTA is running" : state.status),
+    checkMark(Vec2(body.center().x, body.y + 48.f), 36.f, m_successT / 0.75f);
+    centred_message(body, body.y + 98.f, to_utf8(state.status.empty() ? L"PASTA is running" : state.status),
                     to_utf8(state.detail.empty() ? L"Press Insert in game to open the menu." : state.detail), 2);
 
+    const Rect row(body.x, body.b() - kButtonHeight, body.w, kButtonHeight);
+    if (!closesByItself()) {
+        if (button("loader.done", row, "Close", true)) actions.close = true;
+        return;
+    }
     // The bar shrinks from the centre as the auto-close timer runs down.
-    const float remaining = core::clamp01(1.f - m_successT / 1.35f);
-    const Rect track(body.center().x - 60.f, body.b() - 12.f, 120.f, 3.f);
+    const float remaining = core::clamp01(1.f - m_successT / kCloseAfter);
+    const Rect track(body.center().x - 60.f, row.y - 16.f, 120.f, 3.f);
     dl().rect(track, t.frame, 1.5f);
     if (remaining > 0.02f) {
         const float w = track.w * remaining;
         dl().rect(Rect(track.center().x - w * 0.5f, track.y, w, track.h), t.accent, 1.5f);
     }
+    if (button("loader.keep", row, "Keep open", false)) m_keepOpen = true;
 }
 
 void App::screenFailure(const Rect& body, const ViewState& state, Actions& actions) {
@@ -375,10 +492,10 @@ void App::drawFooter(const Rect& panel, const Phase phase) {
              t.textDim);
 
     const bool busy = phase == Phase::downloading || phase == Phase::running;
-    const char* hint = phase == Phase::success ? "Closing automatically"
-                       : busy                  ? "Esc to cancel and close"
-                                               : "Esc to close";
-    ui::text(fonts().detail, Rect(panel.x, top, panel.w - 15.f, footerH), hint, t.textDim.alpha(0.8f),
+    std::string hint = busy ? "Esc to cancel and close" : "Esc to close";
+    if (phase == Phase::success && closesByItself())
+        hint = "Closing in " + std::to_string((int)std::ceil((std::max)(0.f, kCloseAfter - m_successT))) + "s";
+    ui::text(fonts().detail, Rect(panel.x, top, panel.w - 15.f, footerH), hint.c_str(), t.textDim.alpha(0.8f),
              AlignH::Right);
 }
 
@@ -394,9 +511,10 @@ Actions App::frame(float dt, const ViewState& state) {
 
     if (state.phase == Phase::success) {
         m_successT += dt;
-        if (m_successT >= 1.35f && !m_closing) requestClose();
+        if (m_successT >= kCloseAfter && closesByItself() && !m_closing) requestClose();
     } else {
         m_successT = 0.f;
+        m_keepOpen = false;
     }
 
     m_phaseT += dt;
@@ -438,7 +556,7 @@ Actions App::frame(float dt, const ViewState& state) {
     case Phase::idle: screenIdle(body, state, actions); break;
     case Phase::downloading: screenUpdate(body, state, actions); break;
     case Phase::running: screenLaunch(body, state, actions); break;
-    case Phase::success: screenSuccess(body, state); break;
+    case Phase::success: screenSuccess(body, state, actions); break;
     case Phase::failure: screenFailure(body, state, actions); break;
     }
     const float arrived = core::easeOutCubic(m_phaseT / 0.22f);
