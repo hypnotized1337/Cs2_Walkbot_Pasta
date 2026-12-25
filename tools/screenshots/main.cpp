@@ -10,6 +10,7 @@
 #include <config/library.hpp>
 #include <config/settings.hpp>
 #include <config/walk_presets.hpp>
+#include <features/chams/preview.hpp>
 #include <features/chams/renderer.hpp>
 #include <foundation/scope_exit.hpp>
 #include <game/state/services.hpp>
@@ -221,6 +222,22 @@ public:
         return widgets.fonts.regular && widgets.fonts.bold;
     }
 
+    // The agent model is unpacked while the editor is on screen. Without waiting, the picture would show the model or
+    // the built-in fallback depending on how fast that went.
+    void wait_for_model()
+    {
+        if (!features::chams::g_renderer.ensure_vpk())
+            return;
+        access::show(m_menu, 2, 0);
+        for (int wait = 0; wait < 300 && features::chams::g_preview.hitboxes().empty(); ++wait)
+        {
+            menu_frames(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        if (features::chams::g_preview.hitboxes().empty())
+            std::puts("note    the player model did not load: the ESP editor shows its built-in picture");
+    }
+
     void frames(const int count, const std::function<void()>& draw)
     {
         for (int index = 0; index < count; ++index)
@@ -388,6 +405,9 @@ void apply_demo_settings()
     player.enabled = true;
     player.activation_mode = config::visual_profile::player::always_on;
 
+    // The model's own look keeps the skeleton and labels readable in the editor.
+    config::visual_settings.m_chams.enabled = false;
+
     auto& general = config::general_settings;
     general.m_walk_bot.enabled = true;
     general.m_walk_bot = config::with_preset(general.m_walk_bot, config::walk_preset::medium);
@@ -449,7 +469,7 @@ private:
     std::filesystem::create_directories(output, error);
 
     // The menu is drawn at twice its size, so nothing here depends on the monitor's DPI.
-    ui::g_menu_user_name = "Player";
+    ui::g_menu_user_name_override = "Player";
     apply_demo_settings();
     access::set_spectators({{"player1", 0, 0}, {"player2", 0, 0}});
 
@@ -460,24 +480,25 @@ private:
         std::puts("FAILED  could not start the renderer");
         return 1;
     }
-    set.page("menu-aimbot.png", 0);
-    set.page("menu-aimbot-settings.png", 0, 0, ImVec2{60.0f, 276.0f}); // Humanizer Profile
-    set.page("menu-triggerbot.png", 1);
-    set.page("menu-visuals.png", 2);
-    set.page("menu-walkbot.png", 3);
-    set.page("menu-automations.png", 4, 0, ImVec2{60.0f, 148.0f}); // Auto Rejoin
-    set.page("menu-misc.png", 5, 1);
-    set.page("menu-grenades.png", 5, 3, ImVec2{60.0f, 148.0f}); // Lineup Helper
+    set.wait_for_model();
+    set.page("page-aimbot.png", 0);
+    set.page("page-aimbot-settings.png", 0, 0, ImVec2{60.0f, 276.0f}); // Humanizer Profile
+    set.page("page-triggerbot.png", 1);
+    set.page("page-visuals.png", 2);
+    set.page("page-walkbot.png", 3);
+    set.page("page-automation.png", 4, 0, ImVec2{60.0f, 148.0f}); // Auto Rejoin
+    set.page("page-misc.png", 5, 1);
+    set.page("page-grenades.png", 5, 3, ImVec2{60.0f, 148.0f}); // Lineup Helper
     bool configs{};
     {
         const demo_config_folder folder{};
         configs = folder.ready();
         if (configs)
-            set.page("menu-configs.png", 6);
+            set.page("page-configs.png", 6);
         else
-            std::puts("FAILED  menu-configs.png: the demo config folder could not be prepared");
+            std::puts("FAILED  page-configs.png: the demo config folder could not be prepared");
     }
-    set.overlays("overlays.png");
+    set.overlays("overlay-panels.png");
     return set.failed() || !configs ? 1 : 0;
 }
 } // namespace
