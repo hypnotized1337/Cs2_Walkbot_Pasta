@@ -11,6 +11,7 @@ then the ones around it, then the bare label.
 | Panel | Row | Tooltip |
 | --- | --- | --- |
 | (card row) | Enable Walk Bot | Turns the bot on. Off, it sends no input and the automation card below is disabled; its saved switches come back when this is turned on again. |
+| (card row) | Preset | How the bot fights. Legit is calm, Medium is balanced, Rage is as fast as it gets. Changing one of those settings yourself shows Custom. |
 | (card row) | Routes | Where the route comes from: random nav-mesh points, or the routes you recorded on this map and side. |
 | (card row) | Behaviour | How it moves and what it does on the way: hunting a seen enemy, turning the view, and breaking what is in the way. |
 | Behaviour | Hunt Enemies | Heads for a known enemy instead of the route, and back to the route source once there is none. |
@@ -81,6 +82,7 @@ then the ones around it, then the bare label.
 | Auto Weapon Switch | Pistol Slot | The key that selects the pistol, sent to the game. |
 | Auto Weapon Switch | Debug Log | Writes the Auto Weapon Switch decisions to the log. |
 | (card row) | Auto Reload | Reloads under half a magazine, but only when no enemy can get a line of fire during the reload. |
+| (card row) | Auto Pistol | Autofire shoots semi-automatic pistols as fast as they stay accurate. The same switch as on the Automation page. |
 | (card row) | Auto Buy | Buy-menu codes bought on spawn: each item has a code, a side and a money condition. |
 | Auto Buy | Preset | The preset being edited: the default one, or one per game mode. |
 | Auto Buy | Own Preset | Uses this mode's preset instead of the default one. |

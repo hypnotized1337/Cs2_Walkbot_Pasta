@@ -4,6 +4,7 @@
 #include <simulation/seed_reaction.hpp>
 #include <simulation/seed_timing.hpp>
 #include <config/settings.hpp>
+#include <features/aimbot/pistol_cadence.hpp>
 #include <features/aimbot/command_ring.hpp>
 #include <features/aimbot/spray_gate.hpp>
 #include <features/aimbot/trigger_debug.hpp>
@@ -224,6 +225,8 @@ private:
 
     // Steps of tick(), in the order it runs them.
     void update_revolver_pre_cock(const ballistics_t::context& ctx, const config::combat_profile::triggerbot& cfg);
+    void press_auto_pistol(const ballistics_t::context& ctx, std::chrono::steady_clock::time_point now);
+    [[nodiscard]] static float crosshair_enemy_distance();
     void release_finished_press(const ballistics_t::context& ctx, std::chrono::steady_clock::time_point now);
     // Autospray: holds attack while the walk bot's aim reports a target and the weapon can fire, releases on the
     // first tick either is gone. Returns true while the spray owns the attack button.
@@ -554,6 +557,20 @@ private:
     bool m_seed_press_active{false};
     bool m_seed_held_secondary{false};
     bool m_seed_held_proxy{false};
+    // Auto Pistol. Its clicks share m_trigger_held with the trigger, so the two never click over each other;
+    // m_pistol_weapon is the gun the held click is for (0: the held press is not Auto Pistol's).
+    pistol_cadence m_pistol_cadence{};
+    std::uintptr_t m_pistol_weapon{};
+    bool m_pistol_held{false};                                // the player's hold has been taken over
+    std::chrono::steady_clock::time_point m_pistol_ready_at{}; // last time the pistol could not fire
+    std::chrono::steady_clock::time_point m_pistol_hold_until{}; // keep a click down for one frame
+    int m_pistol_shots{-1};                                   // last shot counter seen for this pistol
+    std::uintptr_t m_pistol_tracked_weapon{};                 // weapon the player cadence belongs to
+    // The walk bot's autofire: whether the planned shot is a rapid one, and when the last rapid one went out.
+    bool m_pistol_rapid{false};
+    std::chrono::steady_clock::time_point m_pistol_rapid_at{};
+    pistol_cadence m_rapid_pistol_cadence{};
+    std::uintptr_t m_rapid_pistol_weapon{};
     bool m_revolver_pre_cock_down{false};
     bool m_revolver_committed{false};
     std::uintptr_t m_revolver_weapon{};

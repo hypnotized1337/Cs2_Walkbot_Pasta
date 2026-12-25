@@ -29,7 +29,9 @@ Combat automation and Auto Buy live on the **Walk Bot** page. Their controls sta
 On top of Vesta's combat, visual, and walk-bot core:
 
 - **Astral menu:** A rebuilt interface with top-level Aimbot, Triggerbot, Visuals, Walk Bot, Automation, Misc, and Configs pages, accent-aware cards, animated transitions, and Astral HUD panels.
-- **Walk Bot automation:** Spray Mode, Rear Defense, Auto Crouch, Auto Scope, Auto Bonus Weapon, Auto Knife, Auto Health Shot.
+- **Walk Bot automation:** Spray Mode, Rear Defense, Auto Crouch, Auto Scope, Auto Bonus Weapon, Auto Knife, Auto Health Shot, Auto Pistol.
+- **Auto Pistol:** Hold left mouse and semi-automatic pistols keep firing as fast as they stay accurate.
+- **Walk Bot presets:** Legit, Medium and Rage.
 
 ## Screenshots
 

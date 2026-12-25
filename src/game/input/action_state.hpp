@@ -47,6 +47,8 @@ template<class Down>
     const auto bindings = input_bindings().candidates(action);
     return any_bound_button_down(
         bindings, [&input](std::uint16_t key)
-        { return key == VK_LBUTTON && input.injected_primary_down() ? false : input.physical_key_down(key); });
+        {
+          const bool watched = platform::windows::g_watched_primary.load(std::memory_order_acquire) >= 0;
+          return key == VK_LBUTTON && !watched && input.injected_primary_down() ? false : input.physical_key_down(key); });
 }
 } // namespace game

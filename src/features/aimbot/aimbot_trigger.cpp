@@ -281,6 +281,7 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
     trigger_debug::frame trace{};
     trace.enabled = runtime_config()->general.trigger_debug_overlay;
     const foundation::scope_exit publish_trace([this, &trace]() noexcept { publish_trigger_debug(trace); });
+    m_pistol_rapid = false;
     const auto block = [&trace](const trigger_debug::reason why)
     {
         trace.why = why;
@@ -330,6 +331,10 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
                                 : std::uintptr_t{};
 
     const auto& ctx = ballistics().ctx();
+    const auto revolver = ctx.item_def_idx == k_revolver_item_id;
+    const auto rapid_pistol =
+        walk_autofire && runtime_config()->general.auto_pistol && auto_pistol_eligible(ctx);
+    m_pistol_rapid = rapid_pistol;
     trace.weapon_ready = ctx.weapon_ready;
     trace.reloading = ctx.is_reloading;
     trace.clip = ctx.clip;
@@ -376,6 +381,10 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
         return;
     }
 
+    // The same frame-rounded cadence as the player's Auto Pistol. The walk bot's rapid mode calls should_press on every
+    // pass that is not already holding a click, so the release gap and the ready guard stay current.
+    const auto rapid_pistol_ready =
+        !rapid_pistol || revolver || m_rapid_pistol_cadence.should_press(ctx.weapon_ready, m_trigger_held, now);
     if (now < m_trigger_cooldown_until)
     {
         block(trigger_debug::reason::cooldown);
@@ -383,8 +392,6 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
         cancel_scheduled();
         return;
     }
-    constexpr std::uint16_t revolver_id{64};
-    const auto revolver = ctx.item_def_idx == revolver_id;
     if (ctx.is_reloading)
     {
         block(trigger_debug::reason::reloading);
@@ -394,6 +401,12 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
     if ((!ctx.weapon_ready && !revolver) || ctx.clip == 0)
     {
         block(trigger_debug::reason::weapon_not_ready);
+        cancel_scheduled();
+        return;
+    }
+    if (rapid_pistol && !rapid_pistol_ready)
+    {
+        block(trigger_debug::reason::cooldown);
         cancel_scheduled();
         return;
     }
@@ -487,6 +500,14 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
         }
 
         now = std::chrono::steady_clock::now();
+        // Auto Pistol: no trigger delays, only the gun's own pace and the wait for its accuracy to come back.
+        if (m_pistol_rapid && !revolver &&
+            !pistol_settled(ctx.debug.accuracy_penalty, (result.player->origin - eye_pos).length(),
+                            now - m_pistol_ready_at, ctx.cycle_time))
+        {
+            block(trigger_debug::reason::cooldown);
+            return;
+        }
         m_trigger_shot_scheduled = true;
         const auto jitter = cfg.randomize_ms > 0
                                 ? static_cast<int>(std::round(m_rng.uniform(-static_cast<float>(cfg.randomize_ms),
@@ -495,7 +516,7 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
         const auto outlier = m_rng.uniform(0.0f, 100.0f) < std::clamp(cfg.outlier_chance, 0.0f, 100.0f)
                                  ? std::max(cfg.outlier_delay_ms, 0)
                                  : 0;
-        const auto committed_delay = std::max(0, cfg.delay + jitter + outlier);
+        const auto committed_delay = m_pistol_rapid ? 0 : std::max(0, cfg.delay + jitter + outlier);
         m_trigger_fire_time = now + std::chrono::milliseconds(committed_delay);
         m_trigger_target = *result.player;
         m_trigger_target_bones = result.bones;
@@ -521,7 +542,11 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
         return;
     }
 
-    if (!features::misc::auto_stop().ready_to_fire(features::misc::auto_stop_source::advanced_trigger))
+    // Only the first rapid shot waits for the stop; waiting again before each one would halve the fire rate.
+    constexpr auto k_rapid_string = std::chrono::milliseconds(400);
+    const auto rapid_follow_up = m_pistol_rapid && now - m_pistol_rapid_at < k_rapid_string;
+    if (!rapid_follow_up &&
+        !features::misc::auto_stop().ready_to_fire(features::misc::auto_stop_source::advanced_trigger))
     {
         // Auto Stop is a helper, not a veto. If it cannot settle the player (a ladder, a moving platform, a
         // movement key another feature holds), do not leave the trigger aiming forever without firing.
@@ -606,7 +631,18 @@ void aimbot_t::triggerbot(const foundation::vec3& eye_pos, const foundation::vec
     const auto hold_ms =
         std::clamp(static_cast<int>(std::ceil(2.0f * game::rules::simulation_step * 1000.0f)) + 4, 32, 48);
     m_trigger_release_time = now + std::chrono::milliseconds(revolver ? 1200 : hold_ms);
-    m_trigger_cooldown_until = now + std::chrono::milliseconds(std::max(cfg.delay_after_ms, 0));
+    m_trigger_cooldown_until = now + std::chrono::milliseconds(m_pistol_rapid ? 0 : std::max(cfg.delay_after_ms, 0));
+    if (m_pistol_rapid)
+    {
+        const auto pressed_at = std::chrono::steady_clock::now();
+        if (!revolver)
+        {
+            m_pistol_hold_until = pressed_at + pistol_cadence::k_min_hold;
+            m_rapid_pistol_cadence.note_down(pressed_at);
+            m_rapid_pistol_cadence.note_shot(pressed_at, ctx.cycle_time);
+        }
+        m_pistol_rapid_at = pressed_at;
+    }
 
     m_trigger_shot_scheduled = false;
     m_trigger_fire_time = {};

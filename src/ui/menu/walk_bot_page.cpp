@@ -2,6 +2,7 @@
 #include <platform/windows/storage.hpp>
 #include <platform/windows/open_folder.hpp>
 #include <config/settings.hpp>
+#include <config/walk_presets.hpp>
 #include <render/text/localization.hpp>
 #include <ui/menu/menu.hpp>
 #include <imgui.h>
@@ -29,6 +30,9 @@ constexpr walk_tip_t k_walk_tips[]{
     {"", "Enable Walk Bot",
      "Turns the bot on. Off, it sends no input and the automation card below is disabled; its saved switches come back "
      "when this is turned on again."},
+    {"", "Preset",
+     "How the bot fights. Legit is calm, Medium is balanced, Rage is as fast as it gets. Changing one of those settings "
+     "yourself shows Custom."},
     {"", "Routes", "Where the route comes from: random nav-mesh points, or the routes you recorded on this map and side."},
     {"", "Behaviour",
      "How it moves and what it does on the way: hunting a seen enemy, turning the view, and breaking what is in the way."},
@@ -131,6 +135,9 @@ constexpr walk_tip_t k_walk_tips[]{
     {"", "Auto Reload",
      "Reloads under half a magazine, but only when no enemy can get a line of fire during the reload."},
 
+    {"", "Auto Pistol",
+     "Autofire shoots semi-automatic pistols as fast as they stay accurate. The same switch as on the Automation page."},
+
     {"", "Auto Buy", "Buy-menu codes bought on spawn: each item has a code, a side and a money condition."},
     {"Auto Buy", "Preset", "The preset being edited: the default one, or one per game mode."},
     {"Auto Buy", "Own Preset", "Uses this mode's preset instead of the default one."},
@@ -192,10 +199,16 @@ void menu_t::draw_walk_bot()
     // gains one, so other pages render exactly as before.
     const row_tip_scope row_tips{walk_tip_text_for};
 
-    card_in_column("walk_bot", "WALK BOT", 3, 0,
+    card_in_column("walk_bot", "WALK BOT", 4, 0,
                    [&]
                    {
                        toggle_row("Enable Walk Bot", walk.enabled);
+                       static constexpr const char* presets[]{"Custom", "Legit", "Medium", "Rage"};
+                       const auto shown = static_cast<int>(config::current_preset(walk));
+                       auto picked = shown;
+                       select_row("Preset", picked, presets);
+                       if (picked != shown)
+                           walk = config::with_preset(walk, static_cast<config::walk_preset>(std::clamp(picked, 0, 3)));
                        static constexpr const char* sources[]{"Random Points", "Recorded Routes"};
                        select_row("Routes", walk.mode, sources);
                        walk.mode = std::clamp(walk.mode, 0, config::general_profile::walk_bot::mode_count - 1);
@@ -305,7 +318,7 @@ void menu_t::draw_walk_bot()
     // These controls used to live on Automations. They stay available only while the Walk Bot itself is enabled; the
     // stored values are left untouched, so turning the Walk Bot back on restores the previous switches.
     card_in_column(
-        "walk_automation", "WALK BOT AUTOMATION", 8, 1,
+        "walk_automation", "WALK BOT AUTOMATION", 9, 1,
         [&]
         {
             const auto automation_locked = !walk.enabled;
@@ -364,6 +377,7 @@ void menu_t::draw_walk_bot()
                                                                 "Bind both slots to keyboard keys"));
                                  });
                 toggle_row("Auto Reload", walk.auto_reload);
+                toggle_row("Auto Pistol", p.auto_pistol);
                 toggle_popup_row(
                     "Auto Buy", walk.auto_buy, buy_rows,
                     [&]

@@ -2,6 +2,7 @@
 
 #include <game/memory/remote_pointer.hpp>
 #include <foundation/identity.hpp>
+#include <game/state/constants.hpp>
 #include <game/state/services.hpp>
 #include <foundation/math/ray_capsule.hpp>
 #include <features/aimbot/aimbot.hpp>
@@ -29,6 +30,16 @@ namespace features::aimbot
 {
 using simulation::ballistics;
 using simulation::ballistics_t;
+
+// Taser is a sidearm slot item but not an Auto Pistol gun. The R8 is a sidearm with its own pull timing.
+inline constexpr std::uint16_t k_taser_item_id{31};
+inline constexpr std::uint16_t k_revolver_item_id{64};
+
+[[nodiscard]] inline bool auto_pistol_eligible(const ballistics_t::context& ctx) noexcept
+{
+    return ctx.valid && ctx.weapon_type == game::rules::sidearm && !ctx.is_full_auto &&
+           ctx.item_def_idx != k_taser_item_id;
+}
 
 // Helpers shared by the aimbot translation units (selection, trigger, recoil, seed). The aim-point builder is in
 // simulation/multipoint.hpp so the Aimbot and the Walk Bot's own aim use the same cap/side geometry.
