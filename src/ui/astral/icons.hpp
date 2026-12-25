@@ -28,6 +28,7 @@ enum class icon_id : int
     gear_small,
     person,
     lightning,
+    folder,
     count
 };
 

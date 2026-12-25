@@ -26,6 +26,23 @@ bool widget_disabled()
     const auto* context = ImGui::GetCurrentContext();
     return context && (context->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
 }
+
+constexpr float k_popup_header = 32.0f;
+
+// Names the row a settings popup belongs to: the popup covers part of its card, and often the row itself.
+void draw_popup_title(ImDrawList* draw, const ImVec2 min, const ImVec2 max, const char* label)
+{
+    const std::string_view full{label};
+    const std::string shown{full.substr(0, full.find("###"))};
+    const auto& context = ui::astral::widgets::get();
+    const auto line = min.y + k_popup_header;
+    draw->PushClipRect(min, {max.x - 12.0f, line}, true);
+    ui::astral::draw::text_cap_centered(draw, context.fonts.bold, 13.0f, min.x + 12.0f,
+                                        min.y + k_popup_header * 0.5f + 1.0f, packed(k_text_muted),
+                                        render::localization::tr(shown.c_str()));
+    draw->PopClipRect();
+    draw->AddLine({min.x + 12.0f, line}, {max.x - 12.0f, line}, packed(k_border));
+}
 }
 
 void popup_blur_callback(const ImDrawList*, const ImDrawCmd* command)
@@ -299,14 +316,15 @@ void color_picker_popup(render::draw::rgba& color, ImVec2 item_min, ImVec2 item_
     ImGui::PopStyleColor();
 }
 
-void settings_popup(ImVec2 anchor_min, ImVec2 anchor_max, int rows, callback_ref callback)
+void settings_popup(const char* label, ImVec2 anchor_min, ImVec2 anchor_max, int rows, callback_ref callback)
 {
     const auto disabled = widget_disabled();
     auto* parent = ImGui::GetCurrentWindow();
     const auto parent_min = ImGui::GetWindowPos();
     const auto parent_size = ImGui::GetWindowSize();
     const auto parent_max = parent_min + parent_size;
-    const auto popup_size = ImVec2{std::clamp(parent_size.x - 24.0f, 272.0f, 300.0f), 20.0f + rows * k_row_height};
+    const auto popup_size = ImVec2{std::clamp(parent_size.x - 24.0f, 272.0f, 300.0f),
+                                   k_popup_header + 14.0f + rows * k_row_height};
     const auto bounds_min = settings_bounds_min();
     const auto bounds_max = settings_bounds_max();
     const auto nested = parent && (parent->Flags & ImGuiWindowFlags_Popup) != 0;
@@ -345,7 +363,8 @@ void settings_popup(ImVec2 anchor_min, ImVec2 anchor_max, int rows, callback_ref
         draw_popup_surface(popup_draw, popup_min, popup_max, 0.0f);
         popup_draw->PopClipRect();
 
-        ImGui::SetCursorPos({12.0f, 10.0f});
+        draw_popup_title(popup_draw, popup_min, popup_max, label);
+        ImGui::SetCursorPos({12.0f, k_popup_header + 5.0f});
         callback();
         ImGui::EndDisabled();
         ImGui::EndPopup();
@@ -382,7 +401,8 @@ void settings_popup_row(const char* label, int rows, callback_ref callback)
 
     auto* draw = ImGui::GetWindowDrawList();
     const auto dot_y = (options_min.y + options_max.y) * 0.5f;
-    const auto options_hover = ImGui::IsItemHovered();
+    // Lit while its popup is open too, which ties the popup back to its row.
+    const auto options_hover = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##settings");
     const auto options_id = ImGui::GetItemID();
     const auto& palette = ui::astral::widgets::get().pal;
     const auto hover = ui::astral::widgets::animate(options_id, "options_hover", options_hover ? 1.0f : 0.0f,
@@ -394,7 +414,7 @@ void settings_popup_row(const char* label, int rows, callback_ref callback)
     const row_tip_panel_scope tip_panel{label};
     {
         const control_index::popup_scope popup{label};
-        settings_popup(options_min, options_max, rows, callback);
+        settings_popup(label, options_min, options_max, rows, callback);
     }
     end_row();
 }
@@ -433,7 +453,8 @@ void toggle_popup_row(const char* label, bool& value, int rows, callback_ref cal
 
     auto* draw = ImGui::GetWindowDrawList();
     const auto dot_y = (options_min.y + options_max.y) * 0.5f;
-    const auto options_hover = ImGui::IsItemHovered();
+    // Lit while its popup is open too, which ties the popup back to its row.
+    const auto options_hover = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##settings");
     const auto options_id = ImGui::GetItemID();
     const auto& palette = ui::astral::widgets::get().pal;
     const auto hover = ui::astral::widgets::animate(options_id, "options_hover", options_hover ? 1.0f : 0.0f,
@@ -448,7 +469,7 @@ void toggle_popup_row(const char* label, bool& value, int rows, callback_ref cal
     const row_tip_panel_scope tip_panel{label};
     {
         const control_index::popup_scope popup{label};
-        settings_popup(options_min, options_max, rows, callback);
+        settings_popup(label, options_min, options_max, rows, callback);
     }
     end_row();
 }

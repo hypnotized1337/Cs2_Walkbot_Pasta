@@ -74,6 +74,7 @@ constexpr design k_design[static_cast<std::size_t>(icon_id::count)] = {
     { 16.0f, 16.0f }, // gear_small
     { 16.0f, 18.0f }, // person
     { 16.0f, 18.0f }, // lightning
+    { 19.0f, 16.0f }, // folder
 };
 
 // The reference tab bar draws its glyphs about a tenth larger than the authored design boxes with the same rounded
@@ -164,6 +165,15 @@ constexpr float k_glyph_scale = 1.12f;
         d = combine(d, segment(p, { 5.5f, 17.0f }, { 13.0f, 7.0f }, 0.9f));
         d = combine(d, segment(p, { 13.0f, 7.0f }, { 7.0f, 7.0f }, 0.9f));
         return combine(d, segment(p, { 7.0f, 7.0f }, { 10.5f, 1.0f }, 0.9f));
+    }
+    case icon_id::folder: {
+        // Outlined body with the tab on its top-left and the line where the front flap starts.
+        float d = std::fabs(box(p, { 9.5f, 8.8f }, { 7.9f, 5.9f }, 1.8f)) - 0.95f;
+        d = combine(d, segment(p, { 2.8f, 1.6f }, { 7.0f, 1.6f }, 0.95f));
+        d = combine(d, segment(p, { 7.0f, 1.6f }, { 8.8f, 3.2f }, 0.95f));
+        d = combine(d, segment(p, { 1.6f, 4.6f }, { 1.6f, 2.8f }, 0.95f));
+        d = combine(d, segment(p, { 1.6f, 2.8f }, { 2.8f, 1.6f }, 0.95f));
+        return combine(d, segment(p, { 2.2f, 7.0f }, { 16.8f, 7.0f }, 0.8f));
     }
     case icon_id::count:
     default:
