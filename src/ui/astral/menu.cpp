@@ -21,10 +21,44 @@ namespace
 constexpr float k_header_height = 50.0f;
 constexpr float k_footer_height = 32.0f;
 
-// Menu chrome identity. The footer name is ui::g_menu_user_name; the header reuses the product name so the two can
+// Menu chrome identity. The footer name is the Windows account name; the header reuses the product name so the two can
 // never drift apart.
 constexpr const char* k_menu_product_name = "PASTA";
 constexpr const char* k_menu_user_role = " / user";
+
+// Windows account names can be long; the footer also has to fit the hint and the search glyph.
+constexpr std::size_t k_menu_user_name_limit = 24;
+
+// The name of the signed-in Windows account, read once and only ever drawn.
+[[nodiscard]] const char* menu_user_name()
+{
+    if (g_menu_user_name_override != nullptr)
+        return g_menu_user_name_override;
+    static const std::string name = []() -> std::string
+    {
+        std::array<wchar_t, 257> buffer{}; // UNLEN + 1
+        auto length = static_cast<DWORD>(buffer.size());
+        if (!::GetUserNameW(buffer.data(), &length) || length <= 1)
+            return "Player";
+        std::wstring wide(buffer.data(), length - 1);
+        if (wide.size() > k_menu_user_name_limit)
+        {
+            wide.resize(k_menu_user_name_limit);
+            // Never leave half of a surrogate pair behind.
+            if (IS_HIGH_SURROGATE(wide.back()))
+                wide.pop_back();
+            wide += L"...";
+        }
+        const auto size =
+            ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+        std::string text(static_cast<std::size_t>(std::max(size, 0)), '\0');
+        if (size <= 0 || ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(),
+                                               size, nullptr, nullptr) != size)
+            return "Player";
+        return text;
+    }();
+    return name.c_str();
+}
 
 // Footer strip geometry in logical design pixels. The avatar disc is sized against the bar height (14 of 26) and the
 // label gap matches the reference bar's avatar-to-name spacing.
@@ -351,10 +385,11 @@ void menu_t::draw_astral(float display_width, float display_height)
     const auto& footer_fonts = astral::widgets::get().fonts;
     draw->AddCircleFilled({min.x + k_footer_inset + k_footer_avatar_radius, footer_center}, k_footer_avatar_radius,
                           IM_COL32_WHITE, 32);
+    const auto* user_name = menu_user_name();
     const auto name_left = min.x + k_footer_inset + k_footer_avatar_radius * 2.0f + k_footer_label_gap;
     const auto name_origin = astral::draw::text_cap_centered(draw, footer_fonts.bold, 12.5f, name_left, footer_center,
-                                                             IM_COL32_WHITE, g_menu_user_name);
-    const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, g_menu_user_name);
+                                                             IM_COL32_WHITE, user_name);
+    const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, user_name);
     astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, name_right, footer_center,
                                     packed(k_text_muted), k_menu_user_role);
     // Search control: the finder's field grows out of this glyph and carries it along, so the bar has one widget in

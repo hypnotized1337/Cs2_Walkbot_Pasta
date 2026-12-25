@@ -13,7 +13,7 @@ install a driver.
 
 **[Download the latest version](https://github.com/hypnotized1337/Cs2_Walkbot_Pasta/releases/latest)**
 
-![The Visuals page next to the ESP editor](docs/images/menu-visuals.png)
+![The Visuals page next to the ESP editor](docs/images/page-visuals.png)
 
 ## Contents
 
@@ -75,7 +75,7 @@ Moves your aim onto an enemy while a key is held, after a key press, or all the 
 
 | | |
 | --- | --- |
-| ![Aimbot page](docs/images/menu-aimbot.png) | ![Humanizer settings](docs/images/menu-aimbot-settings.png) |
+| ![Aimbot page](docs/images/page-aimbot.png) | ![Humanizer settings](docs/images/page-aimbot-settings.png) |
 
 ### Triggerbot
 
@@ -86,7 +86,7 @@ Fires for you when your crosshair is on an enemy.
 - It can fire only when the shot would kill, and it can shoot through walls.
 - Settings can be different for each weapon type.
 
-![Triggerbot page](docs/images/menu-triggerbot.png)
+![Triggerbot page](docs/images/page-triggerbot.png)
 
 ### Visuals
 
@@ -116,7 +116,7 @@ Plays for you. It walks around the map, finds enemies and fights them.
 - **In a fight:** it has its own aim, can spray, reacts when it is hit, and can turn on enemies behind it.
 - **Target prediction (beta):** aims at where a moving enemy is about to be. It can also draw that position.
 
-![Walk Bot page](docs/images/menu-walkbot.png)
+![Walk Bot page](docs/images/page-walkbot.png)
 
 The same page has smaller helpers. Turn the Walk Bot on to change them.
 
@@ -138,7 +138,7 @@ The same page has smaller helpers. Turn the Walk Bot on to change them.
 - **Auto Rejoin** starts the game mode you chose again and joins your team.
 - **Auto Disconnect** leaves after a score or time that you set.
 
-![Automation page](docs/images/menu-automations.png)
+![Automation page](docs/images/page-automation.png)
 
 ### Grenades and movement
 
@@ -150,14 +150,14 @@ Found under **Misc**.
 - **Trajectory Preview** draws the path of the grenade in your hand, where it bounces and where it lands.
 - **Bunny Hop** jumps at the right moment while you hold a key. Jump must be set to a keyboard key in the game.
 
-![Lineup Helper settings](docs/images/menu-grenades.png)
+![Lineup Helper settings](docs/images/page-grenades.png)
 
 ## Overlay panels
 
 Small panels you can leave on while you play: a status bar, active features, who is spectating you, and the bomb timer.
 There is also a log of shots and hits. Open the menu to drag a panel to a new place.
 
-![Status bar, active features, spectators and bomb timer](docs/images/overlays.png)
+![Status bar, active features, spectators and bomb timer](docs/images/overlay-panels.png)
 
 ## Using the menu
 
@@ -167,14 +167,14 @@ There is also a log of shots and hits. Open the menu to drag a panel to a new pl
 - Language (English or Russian), menu size, panel opacity and the frame rate limit are in **Misc > Overlay**.
 - **OBS Bypass**, on the same page, hides the overlay from screen recordings while the menu is closed.
 
-![Overlay settings](docs/images/menu-misc.png)
+![Overlay settings](docs/images/page-misc.png)
 
 ## Configs and files
 
 Changes are saved automatically. On the **Configs** page you can also save a setup under a name, load it later, import one
 from a friend, or choose another folder.
 
-![Configs page](docs/images/menu-configs.png)
+![Configs page](docs/images/page-configs.png)
 
 Everything is in `Documents\PASTA`:
 

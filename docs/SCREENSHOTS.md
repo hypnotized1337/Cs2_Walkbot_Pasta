@@ -25,6 +25,11 @@ exists, it is left alone and that one image is skipped with an error.
 
 The tool is not part of the normal build or of a release.
 
+## When a page changes
+
+Browsers and GitHub keep an image by its name, so visitors can see the old picture for a while after it is replaced.
+When a picture changes a lot, give it a new name in the tool and in the README.
+
 ## Adding an image
 
 Add a `set.page(...)` line in `capture_all()`. It takes the file name, the page, the sub-tab and, optionally, the
