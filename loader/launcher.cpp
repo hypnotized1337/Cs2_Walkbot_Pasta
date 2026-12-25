@@ -897,7 +897,7 @@ std::optional<failure> launch(const std::atomic<bool>& cancelled, const progress
 
         report(25, L"Waiting for Counter-Strike 2", L"Steam is starting the game.");
         const auto result = wait_until(
-            k_process_timeout, [&] { process_id = find_process(L"cs2.exe"); return process_id.has_value(); }, 25, 45,
+            k_process_timeout, [&] { process_id = find_process(L"cs2.exe"); return process_id.has_value(); }, 25, 39,
             cancelled, report, L"Waiting for Counter-Strike 2", L"Steam is starting the game.");
         if (result == wait_result::cancelled)
             return cancelled_failure();
@@ -924,7 +924,7 @@ std::optional<failure> launch(const std::atomic<bool>& cancelled, const progress
     if (!can_read_process(*process_id, access_error))
         return access_failure(access_error);
 
-    report(64, L"Checking game modules", L"Verifying client.dll and the other modules Vesta needs.");
+    report(64, L"Checking game modules", L"Verifying client.dll and the other modules PASTA needs.");
     auto scan = scan_modules(*process_id);
     if (scan.state == module_state::pending)
     {
@@ -939,7 +939,7 @@ std::optional<failure> launch(const std::atomic<bool>& cancelled, const progress
     {
         // The window and process access are already good. Vesta performs its own module discovery, so a failed or slow
         // module scan must not strand the loader; start it and let Vesta report anything the game is missing.
-        std::wstring detail = L"Game modules could not be verified; Vesta will attach when ready.";
+        std::wstring detail = L"Game modules could not be verified; PASTA will attach when ready.";
         if (scan.error != 0)
             detail += L" (" + win32_error(scan.error) + L")";
         report(80, L"Starting PASTA", std::move(detail));

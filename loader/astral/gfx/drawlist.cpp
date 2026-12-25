@@ -39,6 +39,18 @@ void DrawList::popClip() {
     m_cmds.push_back(cmd);
 }
 
+void DrawList::fadeFrom(size_t first, float alpha, float dy) {
+    for (size_t i = first; i < m_vtx.size(); ++i) {
+        Vertex& v = m_vtx[i];
+        const uint32_t a = (uint32_t)((float)(v.col >> 24) * core::clamp01(alpha) + 0.5f);
+        v.col = (v.col & 0x00FFFFFFu) | (a << 24);
+        v.y += dy;
+        v.cy += dy;
+        // Segments and chevrons keep their second point, not a half height, in hh.
+        if (v.mode == (float)MODE_SEGMENT || v.mode == (float)MODE_CHEVRON) v.hh += dy;
+    }
+}
+
 void DrawList::setTexture(ID3D11ShaderResourceView* srv) {
     if (m_cmds.back().srv == srv) return;
     if (m_cmds.back().idxCount == 0) {
@@ -282,7 +294,7 @@ void DrawList::text(Font* font, const Vec2& pos, const Col& c, const char* txt, 
         const Glyph* g = font->glyph((uint32_t)cp);
         if (!g) continue;
         if (g->w > 0.f && g->h > 0.f) {
-            Rect dst(std::floor(x + g->bearingX), std::floor(baseline + g->bearingY), g->w, g->h);
+            Rect dst(font->snap(x + g->bearingX), font->snap(baseline + g->bearingY), g->w, g->h);
             Rect uv(g->u0, g->v0, g->u1 - g->u0, g->v1 - g->v0);
             setTexture(font->srv());
             quad(dst, uv, c, c, false, dst, 0.f, 0.f, 0.f, MODE_TEXT);

@@ -1,36 +1,45 @@
 #include "ui/ui.h"
 
+#include <algorithm>
+
 namespace ui {
 
 static Context g_ctx;
 
 Context& g() { return g_ctx; }
 
-bool init(ID3D11Device* dev, const FontData& data) {
+bool init(ID3D11Device* dev, const FontData& data, const float scale) {
     Fonts& f = g_ctx.fonts;
     bool ok = true;
 
-    if (data.bold && data.boldSize)
-        ok &= f.title.createFromMemory(dev, data.bold, data.boldSize, 15.f);
-    else
-        ok &= f.title.create(dev, L"Segoe UI Variable Display", 15.f, 700);
+    // Same faces and cap-height-led sizing as the menu: Inter Bold for titles and card captions, Inter SemiBold
+    // for rows. The loader is a small window, so every size is chosen to keep the same visual weight at 96 DPI.
+    if (data.bold && data.boldSize) {
+        ok &= f.title.createFromMemory(dev, data.bold, data.boldSize, 17.5f, scale);
+        ok &= f.header.createFromMemory(dev, data.bold, data.boldSize, 14.f, scale);
+        ok &= f.name.createFromMemory(dev, data.bold, data.boldSize, 12.5f, scale);
+    } else {
+        ok &= f.title.create(dev, L"Segoe UI Variable Display", 17.5f, 700, scale);
+        ok &= f.header.create(dev, L"Segoe UI Variable Display", 14.f, 700, scale);
+        ok &= f.name.create(dev, L"Segoe UI Variable Display", 12.5f, 700, scale);
+    }
 
-    if (data.semiBold && data.semiBoldSize)
-        ok &= f.body.createFromMemory(dev, data.semiBold, data.semiBoldSize, 13.f);
-    else
-        ok &= f.body.create(dev, L"Segoe UI Variable Text", 13.f, 600);
-
-    if (data.semiBold && data.semiBoldSize)
-        ok &= f.caption.createFromMemory(dev, data.semiBold, data.semiBoldSize, 10.f);
-    else
-        ok &= f.caption.create(dev, L"Segoe UI Variable Text", 10.f, 600);
+    if (data.semiBold && data.semiBoldSize) {
+        ok &= f.body.createFromMemory(dev, data.semiBold, data.semiBoldSize, 14.f, scale);
+        ok &= f.detail.createFromMemory(dev, data.semiBold, data.semiBoldSize, 12.f, scale);
+    } else {
+        ok &= f.body.create(dev, L"Segoe UI Variable Text", 14.f, 600, scale);
+        ok &= f.detail.create(dev, L"Segoe UI Variable Text", 12.f, 600, scale);
+    }
     return ok;
 }
 
 void shutdown() {
     g_ctx.fonts.title.destroy();
+    g_ctx.fonts.header.destroy();
+    g_ctx.fonts.name.destroy();
     g_ctx.fonts.body.destroy();
-    g_ctx.fonts.caption.destroy();
+    g_ctx.fonts.detail.destroy();
     g_ctx.anims.clear();
 }
 
@@ -42,6 +51,7 @@ void newFrame(const Input& in, float dt, float width, float height) {
     g_ctx.height = height;
     g_ctx.hot = g_ctx.hotNext;
     g_ctx.hotNext = 0;
+    g_ctx.controls.clear();
     g_ctx.draw.reset(Rect(0.f, 0.f, width, height));
 }
 
@@ -80,7 +90,12 @@ bool hovered(uint32_t widget, const Rect& r) {
     return inside && g_ctx.hot == widget;
 }
 
+bool over_control(const Vec2& p) {
+    return std::any_of(g_ctx.controls.begin(), g_ctx.controls.end(), [&](const Rect& r) { return r.contains(p); });
+}
+
 bool clicked(uint32_t widget, const Rect& r) {
+    g_ctx.controls.push_back(r);
     bool over = hovered(widget, r);
     if (over && g_ctx.input.pressed) g_ctx.active = widget;
     if (g_ctx.active == widget && g_ctx.input.released) {
@@ -88,12 +103,6 @@ bool clicked(uint32_t widget, const Rect& r) {
         return over;
     }
     return false;
-}
-
-void textShadow(gfx::Font& font, const Rect& box, const char* str, const Col& col, AlignH h, AlignV v,
-                float tracking, float shadowAlpha, float offsetY) {
-    text(font, box.offset(0.f, offsetY), str, Col::hex(0x000000, shadowAlpha * col.a), h, v, tracking);
-    text(font, box, str, col, h, v, tracking);
 }
 
 void text(gfx::Font& font, const Rect& box, const char* str, const Col& col, AlignH h, AlignV v, float tracking) {
@@ -113,7 +122,7 @@ void text(gfx::Font& font, const Rect& box, const char* str, const Col& col, Ali
     if (v == AlignV::Middle) y = box.y + (box.h - (font.ascent() + font.descent())) * 0.5f;
     else if (v == AlignV::Bottom) y = box.b() - (font.ascent() + font.descent());
 
-    g_ctx.draw.text(&font, Vec2(std::floor(x), std::floor(y)), col, str, tracking);
+    g_ctx.draw.text(&font, Vec2(font.snap(x), font.snap(y)), col, str, tracking);
 }
 
 }

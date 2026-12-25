@@ -3,14 +3,21 @@
 
 namespace ui {
 
-void titleBar(const Rect& panel, float barHeight, const char* title, float time);
-void skyBackground(const Rect& area, const Rect& shape, float radius, float time, float alpha,
-                   float starScale = 1.f);
+// Header chrome matching the Astral menu: the accent gradient, the drifting star field, and the white product name.
+void titleBar(const Rect& panel, float barHeight, const char* title, const char* section, float time);
 bool closeButton(const char* name, const Rect& r);
-bool gameRow(const char* name, const Rect& r, gfx::Image* icon, const char* title);
-void chevron(const Vec2& center, float height, const Col& c);
-void logoMark(gfx::Image* logo, const Rect& box, float alpha);
-void spinnerRing(const Vec2& center, float radius, float thickness, const Col& from, const Col& to, float alpha);
-void loadingLine(const Rect& r, float phase, float time, float alpha);
+
+// A menu-style card surface. The header already names the screen, so it carries no caption of its own.
+void card(const Rect& r);
+
+// Buttons mirror the menu's accent pill and secondary frame buttons. Primary buttons use the readable dark ink.
+bool button(const char* name, const Rect& r, const char* label, bool primary, bool enabled = true);
+
+// The round status badge shared by the update, success and failure screens, so one shape carries through them.
+void ringBase(const Vec2& center, float radius, const Col& tint);
+void spinner(const Vec2& center, float radius, float thickness, float time);
+void checkGlyph(const Vec2& center, float radius, float thickness, float progress, const Col& col);
+void checkMark(const Vec2& center, float radius, float progress);
+void alertGlyph(const Vec2& center, float radius, float thickness, const Col& col);
 
 }

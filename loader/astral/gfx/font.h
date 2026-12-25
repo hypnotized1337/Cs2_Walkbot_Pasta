@@ -18,14 +18,17 @@ struct Glyph {
 
 class Font {
 public:
-    bool create(ID3D11Device* dev, const wchar_t* family, float size, int weight);
-    bool createFromMemory(ID3D11Device* dev, const void* data, size_t size, float pixelSize);
+    // `scale` is the display scale: glyphs are rasterized at physical size, metrics stay in 96-DPI units.
+    bool create(ID3D11Device* dev, const wchar_t* family, float size, int weight, float scale = 1.f);
+    bool createFromMemory(ID3D11Device* dev, const void* data, size_t size, float pixelSize, float scale = 1.f);
     void destroy();
 
     const Glyph* glyph(uint32_t codepoint);
     float measure(const char* text, int len = -1);
     float ascent() const { return m_ascent; }
     float descent() const { return m_descent; }
+    // Nearest physical pixel at or before `v`, so glyph bitmaps are never resampled.
+    float snap(float v) const { return std::floor(v * m_raster + 0.01f) / m_raster; }
     ID3D11ShaderResourceView* srv() const { return m_srv; }
 
     static int decode(const char* text, int& i);
@@ -41,7 +44,7 @@ private:
     IDWriteFontFace* m_face = nullptr;
 
     std::unordered_map<uint32_t, Glyph> m_cache;
-    float m_size = 0.f, m_ascent = 0.f, m_descent = 0.f, m_scale = 0.f;
+    float m_size = 0.f, m_ascent = 0.f, m_descent = 0.f, m_scale = 0.f, m_raster = 1.f;
     int m_atlasW = 512, m_atlasH = 512;
     int m_penX = 1, m_penY = 1, m_rowH = 0;
 };

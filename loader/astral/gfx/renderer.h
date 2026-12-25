@@ -9,7 +9,7 @@ public:
     bool create(ID3D11Device* dev);
     void destroy();
     void render(ID3D11DeviceContext* ctx, const DrawList& list, int screenW, int screenH,
-                float globalAlpha = 1.f);
+                float globalAlpha = 1.f, float scale = 1.f);
 
 private:
     bool ensureBuffers(size_t vtxCount, size_t idxCount);

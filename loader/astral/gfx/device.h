@@ -9,7 +9,7 @@ namespace gfx {
 
 class Device {
 public:
-    bool create(HWND hwnd, int width, int height, float scale = 1.f);
+    bool create(HWND hwnd, int width, int height); // physical pixels
     void destroy();
     void beginFrame();
     void present(bool vsync);

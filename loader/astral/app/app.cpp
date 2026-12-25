@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 using namespace ui;
 using core::Col;
@@ -15,8 +16,6 @@ using core::Rect;
 using core::Vec2;
 
 namespace app {
-
-static const float kBarHeight = kTitleBarHeight;
 
 static std::string to_utf8(const std::wstring& value) {
     if (value.empty()) return {};
@@ -27,14 +26,14 @@ static std::string to_utf8(const std::wstring& value) {
     return result;
 }
 
-// The draw list does not wrap text. Keep the status/detail lines inside the panel instead of letting a long
-// launcher message run under the close button or outside the rounded body.
+// The draw list does not clip text to a box. Keep every line inside the card by cutting it at a character boundary
+// and marking the cut with an ellipsis.
 static std::string fit_text(gfx::Font& font, const std::string& text, float maxWidth) {
     if (text.empty() || maxWidth <= 0.f) return {};
     if (font.measure(text.c_str()) <= maxWidth) return text;
 
-    const std::string ellipsis = "...";
-    const float ellipsisWidth = font.measure(ellipsis.c_str());
+    const char* ellipsis = "...";
+    const float ellipsisWidth = font.measure(ellipsis);
     std::string result;
     int i = 0;
     while (i < (int)text.size()) {
@@ -47,51 +46,106 @@ static std::string fit_text(gfx::Font& font, const std::string& text, float maxW
     return result + ellipsis;
 }
 
-static void drawProgress(const Rect& r, int progress, float alpha) {
-    Theme& t = theme();
-    const float radius = r.h * 0.5f;
-    const float fraction = std::clamp((float)progress / 100.f, 0.f, 1.f);
+// Launcher messages come from the worker and can be any length. Wrap them on spaces, hard-split a word that is wider
+// than the line, and stop at `maxLines` with an ellipsis on the last line.
+static std::vector<std::string> wrap_text(gfx::Font& font, const std::string& text, const float maxWidth,
+                                          const int maxLines) {
+    std::vector<std::string> lines;
+    if (text.empty() || maxWidth <= 0.f || maxLines <= 0) return lines;
 
-    dl().rect(r, Col::hex(0x2B2024, 0.86f * alpha), radius);
-    dl().border(r.shrink(0.5f), Col::hex(0xFFFFFF, 0.055f * alpha), 1.f, radius - 0.5f);
-    if (fraction <= 0.001f) return;
+    bool truncated = false;
+    std::string line;
+    auto flush = [&]() {
+        if (line.empty()) return;
+        lines.push_back(line);
+        line.clear();
+    };
+    auto full = [&]() { return (int)lines.size() >= maxLines; };
 
-    Rect fill(r.x, r.y, (std::max)(r.h, r.w * fraction), r.h);
-    dl().shadow(fill.shrink(0.5f), t.focus.alpha(0.30f * alpha), 8.f, radius, Vec2());
-    dl().gradientHMasked(fill, t.barGlow.alpha(alpha), t.focus.alpha(alpha), fill, radius);
+    size_t i = 0;
+    while (i < text.size()) {
+        if (full()) {
+            truncated = true;
+            break;
+        }
+
+        const char ch = text[i];
+        if (ch == '\n') {
+            ++i;
+            if (!line.empty()) flush();
+            else if (!lines.empty() && !lines.back().empty()) lines.emplace_back();
+            continue;
+        }
+        if (ch == ' ') {
+            ++i;
+            continue;
+        }
+
+        size_t end = i;
+        while (end < text.size() && text[end] != ' ' && text[end] != '\n') ++end;
+        std::string word = text.substr(i, end - i);
+        i = end;
+
+        while (!word.empty()) {
+            const std::string candidate = line.empty() ? word : line + " " + word;
+            if (font.measure(candidate.c_str()) <= maxWidth) {
+                line = candidate;
+                word.clear();
+                break;
+            }
+            if (!line.empty()) {
+                flush();
+                if (full()) {
+                    truncated = true;
+                    break;
+                }
+                continue;
+            }
+
+            // One word wider than the whole line: take as many characters as fit.
+            int fit = 0;
+            for (int k = 0; word[k] != '\0';) {
+                const int before = k;
+                gfx::Font::decode(word.c_str(), k);
+                if (k <= before) {
+                    k = before + 1;
+                    break;
+                }
+                if (fit > 0 && font.measure(word.substr(0, (size_t)k).c_str()) > maxWidth) break;
+                fit = k;
+            }
+            if (fit <= 0 || fit >= (int)word.size()) {
+                line = word;
+                word.clear();
+                break;
+            }
+            line = word.substr(0, (size_t)fit);
+            word.erase(0, (size_t)fit);
+            flush();
+            if (full()) {
+                truncated = true;
+                break;
+            }
+        }
+    }
+    flush();
+
+    if ((int)lines.size() > maxLines) {
+        lines.resize((size_t)maxLines);
+        truncated = true;
+    }
+    if (truncated && !lines.empty()) lines.back() = fit_text(font, lines.back() + "...", maxWidth);
+    return lines;
 }
 
-static Vec2 between(const Vec2& a, const Vec2& b, float t) {
-    return Vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-}
-
-static void drawCheckMark(const Vec2& center, float radius, float progress, float alpha) {
-    Theme& t = theme();
-    const float p = core::clamp01(progress);
-    const float ring = core::easeOutCubic(core::clamp01(p / 0.55f));
-    const float check = core::clamp01((p - 0.18f) / 0.57f);
-    Rect badge(center.x - radius, center.y - radius, radius * 2.f, radius * 2.f);
-
-    dl().shadow(badge.shrink(2.f), t.focus.alpha(0.22f * alpha), 22.f, radius, Vec2(0.f, 4.f));
-    dl().circle(center, radius, Col::hex(0x1D1316, 0.94f * alpha));
-    dl().border(badge.shrink(0.5f), Col::hex(0xFFFFFF, 0.07f * alpha), 1.f, radius - 0.5f);
-    dl().arc(center, radius, 2.f, -core::kPi * 0.5f, -core::kPi * 0.5f + ring * core::kPi * 2.f,
-             t.focus.alpha(alpha));
-
-    const Vec2 a(center.x - radius * 0.38f, center.y + radius * 0.02f);
-    const Vec2 b(center.x - radius * 0.10f, center.y + radius * 0.30f);
-    const Vec2 c(center.x + radius * 0.40f, center.y - radius * 0.28f);
-    const float first = core::clamp01(check / 0.42f);
-    const float second = core::clamp01((check - 0.42f) / 0.58f);
-    const Vec2 e1 = between(a, b, first);
-    const Vec2 e2 = between(b, c, second);
-    const Col shadow = Col::hex(0x000000, 0.32f * alpha);
-    const Col stroke = Col::hex(0xFFF3D7, alpha);
-
-    if (first > 0.f) dl().line(Vec2(a.x + 0.5f, a.y + 0.9f), Vec2(e1.x + 0.5f, e1.y + 0.9f), 4.1f, shadow);
-    if (second > 0.f) dl().line(Vec2(b.x + 0.5f, b.y + 0.9f), Vec2(e2.x + 0.5f, e2.y + 0.9f), 4.1f, shadow);
-    if (first > 0.f) dl().line(a, e1, 3.8f, stroke);
-    if (second > 0.f) dl().line(b, e2, 3.8f, stroke);
+static float draw_lines(gfx::Font& font, const float x, float y, const float width,
+                        const std::vector<std::string>& lines, const float lineHeight, const Col& col,
+                        const AlignH align = AlignH::Left) {
+    for (size_t i = 0; i < lines.size(); ++i) {
+        ui::text(font, Rect(x, y + (float)i * lineHeight, width, lineHeight), lines[i].c_str(), col, align,
+                 AlignV::Middle);
+    }
+    return y + (float)lines.size() * lineHeight;
 }
 
 static bool font_resource(const int id, const void*& data, size_t& size) {
@@ -104,7 +158,7 @@ static bool font_resource(const int id, const void*& data, size_t& size) {
     return data && size > 0;
 }
 
-bool App::init(ID3D11Device* dev) {
+bool App::init(ID3D11Device* dev, const float scale) {
     const void* semiBold = nullptr;
     size_t semiBoldSize = 0;
     const void* bold = nullptr;
@@ -117,8 +171,9 @@ bool App::init(ID3D11Device* dev) {
     fd.semiBoldSize = semiBoldSize;
     fd.bold = bold;
     fd.boldSize = boldSize;
-    if (!ui::init(dev, fd)) return false;
+    if (!ui::init(dev, fd, scale)) return false;
 
+    // Only the embedded Counter-Strike 2 icon is used by the Astral screens.
     m_assets.load(dev);
     return true;
 }
@@ -128,84 +183,203 @@ void App::shutdown() {
     ui::shutdown();
 }
 
-void App::screenList(const Rect& panel, float alpha, Actions& actions) {
-    if (alpha <= 0.004f) return;
+constexpr float kButtonHeight = 36.f;
 
-    Rect row(panel.x + 14.f, panel.y + kBarHeight + 14.f, panel.w - 28.f, 36.f);
-    if (gameRow("pasta.load", row, &m_assets.cs2Icon, "Load PASTA")) actions.load = true;
+// Centred badge, title and wrapped detail: the shared layout of the update, success and failure screens.
+static void centred_message(const Rect& body, const float top, const std::string& title, const std::string& detail,
+                            const int detailLines) {
+    Theme& t = theme();
+    const std::string line = fit_text(fonts().title, title, body.w);
+    ui::text(fonts().title, Rect(body.x, top, body.w, 24.f), line.c_str(), t.text, AlignH::Center);
+    draw_lines(fonts().detail, body.x, top + 27.f, body.w, wrap_text(fonts().detail, detail, body.w, detailLines),
+               16.f, t.textDim, AlignH::Center);
 }
 
-void App::screenStatus(const Rect& panel, float alpha, const ViewState& state, Actions& actions) {
-    if (alpha <= 0.004f) return;
+void App::cancelButton(const Rect& body, const ViewState& state, Actions& actions) {
+    if (button("loader.cancel", Rect(body.x, body.b() - kButtonHeight, body.w, kButtonHeight),
+               state.cancelling ? "Cancelling..." : "Cancel", false, !state.cancelling))
+        actions.cancel = true;
+}
 
+void App::screenIdle(const Rect& body, const ViewState& state, Actions& actions) {
     Theme& t = theme();
-    Rect content(panel.x, panel.y + kBarHeight, panel.w, panel.h - kBarHeight);
-    const bool running = state.phase == Phase::running;
-    const bool downloading = state.phase == Phase::downloading;
-    const bool busy = running || downloading;
-    const int progress = std::clamp(state.progress, 0, 100);
 
-    if (m_assets.cs2Hero.valid()) {
-        const float imageAspect = m_assets.cs2Hero.aspect();
-        const float rectAspect = content.w / content.h;
-        Rect uv(0.f, 0.f, 1.f, 1.f);
-        if (imageAspect > rectAspect) uv.w = rectAspect / imageAspect;
-        else uv.h = imageAspect / rectAspect;
-        uv.x = (1.f - uv.w) * 0.70f;
-        uv.y = (1.f - uv.h) * 0.44f;
+    // Game row.
+    const Rect icon(body.x, body.y, 42.f, 42.f);
+    if (m_assets.cs2Icon.valid()) dl().image(m_assets.cs2Icon.srv, icon, Col(), 8.f);
+    const float textX = icon.r() + 13.f;
+    ui::text(fonts().title, Rect(textX, body.y, body.r() - textX, 23.f), "Counter-Strike 2", t.text);
+    ui::text(fonts().detail, Rect(textX, body.y + 24.f, body.r() - textX, 16.f),
+             "Starts the game if needed, then loads PASTA.", t.textDim);
 
-        dl().imageShaped(m_assets.cs2Hero.srv, content, Col(0.70f, 0.27f, 0.24f, 0.24f * alpha), panel,
-                         t.radius, uv, 0.82f);
-        dl().gradientVMasked(content, Col::hex(0x171216, 0.54f * alpha), Col::hex(0x100B0D, 0.96f * alpha), panel,
-                             t.radius);
+    // Update notice: the last update check result stays here after the worker returns to idle.
+    const bool warning = state.idleNotice == Notice::warning;
+    const bool neutral = state.idleNotice == Notice::none;
+    const auto detail = wrap_text(fonts().detail, to_utf8(state.idleDetail), body.w - 50.f, 3);
+    const float noticeH = 38.f + (detail.empty() ? 0.f : (float)detail.size() * 16.f + 5.f);
+    const Rect notice(body.x, icon.b() + 16.f, body.w, noticeH);
+    dl().rect(notice, t.popup.alpha(0.55f), t.radius);
+    dl().border(notice.shrink(0.5f), warning ? t.warn.alpha(0.28f) : t.border, 1.f, t.radius - 0.5f);
+
+    const Vec2 badge(notice.x + 20.f, notice.y + 19.f);
+    const Col tint = neutral ? t.textDim : warning ? t.warn : t.accent;
+    dl().circle(badge, 8.f, tint.alpha(0.18f));
+    if (neutral) dl().circle(badge, 2.5f, tint);
+    else if (warning) alertGlyph(badge, 8.f, 1.6f, tint);
+    else checkGlyph(badge, 8.f, 1.6f, 1.f, tint);
+
+    const float noticeX = notice.x + 38.f;
+    const std::string status =
+        neutral ? "Updates not checked" : fit_text(fonts().body, to_utf8(state.idleStatus), body.w - 50.f);
+    ui::text(fonts().body, Rect(noticeX, notice.y, body.w - 50.f, 38.f), status.c_str(), t.text);
+    draw_lines(fonts().detail, noticeX, notice.y + 32.f, body.w - 50.f, detail, 16.f, t.textDim);
+
+    if (button("loader.load", Rect(body.x, body.b() - kButtonHeight, body.w, kButtonHeight), "Load PASTA", true))
+        actions.load = true;
+}
+
+void App::screenUpdate(const Rect& body, const ViewState& state, Actions& actions) {
+    Theme& t = theme();
+    // The worker reports the check itself as the first 6 percent and the download as the rest.
+    constexpr int checkShare = 6;
+    const bool downloading = state.progress > checkShare;
+    const float target = core::clamp01((float)(state.progress - checkShare) / (99.f - (float)checkShare));
+    m_progress = (std::max)(m_progress, core::approach(m_progress, target, 10.f, g().dt));
+
+    const Vec2 center(body.center().x, body.y + 46.f);
+    constexpr float radius = 36.f;
+    ringBase(center, radius, t.accent);
+    if (downloading && !state.cancelling) {
+        const float start = -core::kPi * 0.5f;
+        dl().arc(center, radius, 3.f, start, start + (std::max)(0.02f, m_progress) * core::kPi * 2.f, t.accent);
+        const std::string percent = std::to_string((int)std::lround(m_progress * 100.f)) + "%";
+        ui::text(fonts().title, Rect(center.x - radius, center.y - radius, radius * 2.f, radius * 2.f),
+                 percent.c_str(), t.text, AlignH::Center);
     } else {
-        dl().gradientVMasked(content, Col::hex(0x1A1013, 0.98f * alpha), Col::hex(0x100B0D, 1.f * alpha), panel,
-                             t.radius);
+        spinner(center, radius, 3.f, g().time);
+        // Download arrow over a tray, so the badge is not an empty circle while there is no percentage to show.
+        const Col glyph = t.text.alpha(0.9f);
+        dl().line(Vec2(center.x, center.y - 11.f), Vec2(center.x, center.y + 4.f), 2.4f, glyph);
+        dl().line(Vec2(center.x - 6.f, center.y - 2.f), Vec2(center.x, center.y + 4.f), 2.4f, glyph);
+        dl().line(Vec2(center.x + 6.f, center.y - 2.f), Vec2(center.x, center.y + 4.f), 2.4f, glyph);
+        dl().line(Vec2(center.x - 9.f, center.y + 11.f), Vec2(center.x + 9.f, center.y + 11.f), 2.4f, glyph);
     }
 
-    const std::wstring fallback = downloading ? L"Downloading PASTA" :
-                                  (running ? L"Launching PASTA" :
-                                             (state.phase == Phase::success ? L"PASTA  is  running"
-                                                                            : L"Could not start PASTA"));
-    const std::string status = fit_text(fonts().body, to_utf8(state.status.empty() ? fallback : state.status),
-                                        content.w - 36.f - (busy ? 52.f : 0.f));
-    const std::string detail = fit_text(fonts().caption, to_utf8(state.detail), content.w - 36.f);
+    centred_message(body, body.y + 96.f, to_utf8(state.status.empty() ? L"Checking for updates" : state.status),
+                    to_utf8(state.detail), 2);
+    cancelButton(body, state, actions);
+}
 
-    const float textX = content.x + 18.f;
-    const float textW = content.w - 36.f;
-    const float statusY = content.y + 9.f;
-    ui::text(fonts().body, Rect(textX, statusY, textW - (busy ? 52.f : 0.f), 17.f), status.c_str(),
-             t.text.alpha(alpha), AlignH::Left, AlignV::Middle);
-    if (busy) {
-        const std::string percent = std::to_string(progress) + "%";
-        ui::text(fonts().caption, Rect(textX, statusY, textW, 17.f), percent.c_str(), t.text.alpha(0.72f * alpha),
-                 AlignH::Right, AlignV::Middle);
+void App::screenLaunch(const Rect& body, const ViewState& state, Actions& actions) {
+    Theme& t = theme();
+
+    // Waits end their status in "(12s)". Show that as its own column, so the title does not shift every second.
+    std::string status = to_utf8(state.status.empty() ? L"Starting PASTA" : state.status);
+    std::string elapsed;
+    if (const size_t open = status.rfind(" ("); open != std::string::npos && status.ends_with("s)")) {
+        elapsed = status.substr(open + 2, status.size() - open - 3);
+        status.resize(open);
     }
-    ui::text(fonts().caption, Rect(textX, content.y + 27.f, textW, 22.f), detail.c_str(),
-             t.text.alpha(0.56f * alpha), AlignH::Left, AlignV::Top);
+    const float elapsedW = elapsed.empty() ? 0.f : fonts().body.measure(elapsed.c_str()) + 14.f;
+    ui::text(fonts().title, Rect(body.x, body.y, body.w - elapsedW, 23.f),
+             fit_text(fonts().title, status, body.w - elapsedW).c_str(), t.text);
+    ui::text(fonts().body, Rect(body.x, body.y, body.w, 23.f), elapsed.c_str(), t.accent, AlignH::Right);
+    draw_lines(fonts().detail, body.x, body.y + 25.f, body.w,
+               wrap_text(fonts().detail, to_utf8(state.detail), body.w, 2), 16.f, t.textDim);
 
-    if (state.phase == Phase::success) {
-        drawCheckMark(Vec2(content.center().x, content.y + 102.f), 36.f, m_successT / 0.75f, alpha);
-    } else if (m_assets.logo.valid()) {
-        const float beat = 0.5f - 0.5f * std::cos(g().time * 2.2f);
-        const float aspect = m_assets.logo.aspect();
-        const float logoW = 140.f * (1.f + beat * 0.012f);
-        const float logoH = logoW / (aspect > 0.f ? aspect : 1.f);
-        Rect logoBox(content.center().x - logoW * 0.5f, content.y + 52.f, logoW, logoH);
-        logoMark(&m_assets.logo, logoBox, alpha * (0.92f + beat * 0.08f));
-    }
+    // `until` is the progress loader::launch() reports when the next step begins. Keep it in step with launcher.cpp.
+    struct Step {
+        const char* label;
+        int until;
+    };
+    constexpr Step steps[] = { { "Start Counter-Strike 2", 40 }, { "Open the game window", 64 },
+                               { "Load the game modules", 84 }, { "Start PASTA", 100 } };
+    constexpr float rowH = 24.f;
+    const float listTop = body.b() - kButtonHeight - 14.f - rowH * 4.f;
+    bool previousDone = true;
+    for (int i = 0; i < 4; ++i) {
+        const bool done = state.progress >= steps[i].until;
+        const bool current = previousDone && !done;
+        previousDone = done;
+        const Rect row(body.x, listTop + (float)i * rowH, body.w, rowH);
+        const Vec2 dot(row.x + 9.f, row.center().y);
 
-    if (busy) drawProgress(Rect(textX, content.y + 151.f, textW, 3.f), progress, alpha);
-
-    Rect action(panel.x + 14.f, panel.b() - 10.f - 34.f, panel.w - 28.f, 34.f);
-    if (busy) {
-        if (gameRow("pasta.cancel", action, nullptr, state.cancelling ? "Cancelling..." : "Cancel") &&
-            !state.cancelling) {
-            actions.cancel = true;
+        if (i < 3)
+            dl().line(Vec2(dot.x, dot.y + 10.f), Vec2(dot.x, dot.y + rowH - 10.f), 1.f,
+                      done ? t.accent.alpha(0.5f) : t.borderLight);
+        if (done) {
+            dl().circle(dot, 7.f, t.accent);
+            checkGlyph(dot, 7.f, 1.5f, 1.f, t.ink);
+        } else if (current) {
+            dl().arc(dot, 6.f, 1.8f, 0.f, core::kPi * 2.f, t.accent.alpha(0.2f));
+            spinner(dot, 6.f, 1.8f, g().time);
+        } else {
+            dl().arc(dot, 6.f, 1.2f, 0.f, core::kPi * 2.f, t.textDim.alpha(0.45f));
         }
-    } else if (state.phase == Phase::failure) {
-        if (gameRow("pasta.retry", action, nullptr, "Try again")) actions.load = true;
+        const Col label = current ? t.text : done ? t.textDim : t.textDim.alpha(0.65f);
+        ui::text(fonts().body, Rect(row.x + 28.f, row.y, row.w - 28.f, rowH), steps[i].label, label);
     }
+    cancelButton(body, state, actions);
+}
+
+void App::screenSuccess(const Rect& body, const ViewState& state) {
+    Theme& t = theme();
+    checkMark(Vec2(body.center().x, body.y + 62.f), 36.f, m_successT / 0.75f);
+    centred_message(body, body.y + 116.f, to_utf8(state.status.empty() ? L"PASTA is running" : state.status),
+                    to_utf8(state.detail.empty() ? L"Press Insert in game to open the menu." : state.detail), 2);
+
+    // The bar shrinks from the centre as the auto-close timer runs down.
+    const float remaining = core::clamp01(1.f - m_successT / 1.35f);
+    const Rect track(body.center().x - 60.f, body.b() - 12.f, 120.f, 3.f);
+    dl().rect(track, t.frame, 1.5f);
+    if (remaining > 0.02f) {
+        const float w = track.w * remaining;
+        dl().rect(Rect(track.center().x - w * 0.5f, track.y, w, track.h), t.accent, 1.5f);
+    }
+}
+
+void App::screenFailure(const Rect& body, const ViewState& state, Actions& actions) {
+    Theme& t = theme();
+    const std::string title = to_utf8(state.status.empty() ? L"Could not start PASTA" : state.status);
+    const std::string detail = to_utf8(state.detail);
+    const auto lines = wrap_text(fonts().detail, detail, body.w, 5);
+
+    // Centre the block above the buttons, so a one-line failure does not leave a hole and a long one still fits.
+    constexpr float radius = 24.f;
+    const float blockH = radius * 2.f + 12.f + 27.f + (float)lines.size() * 16.f;
+    const float buttonTop = body.b() - kButtonHeight;
+    const float top = body.y + (std::max)(0.f, (buttonTop - 12.f - body.y - blockH) * 0.5f);
+    const Vec2 center(body.center().x, top + radius);
+    ringBase(center, radius, t.danger);
+    dl().arc(center, radius, 2.4f, 0.f, core::kPi * 2.f, t.danger.alpha(0.75f));
+    alertGlyph(center, radius, 3.4f, t.danger);
+    centred_message(body, top + radius * 2.f + 12.f, title, detail, 5);
+
+    const float half = (body.w - 8.f) * 0.5f;
+    if (button("loader.close", Rect(body.x, buttonTop, half, kButtonHeight), "Close", false)) actions.close = true;
+    if (button("loader.retry", Rect(body.x + half + 8.f, buttonTop, half, kButtonHeight), "Try again", true))
+        actions.load = true;
+}
+
+void App::drawFooter(const Rect& panel, const Phase phase) {
+    Theme& t = theme();
+    constexpr float footerH = 32.f;
+    const float top = panel.b() - footerH;
+    dl().line(Vec2(panel.x + 14.f, top + 0.5f), Vec2(panel.r() - 14.f, top + 0.5f), 1.f, t.border);
+
+    // Identity strip, as in the menu footer: plain disc, bold name, muted role suffix.
+    dl().circle(Vec2(panel.x + 21.f, top + footerH * 0.5f), 6.f, Col());
+    const float nameX = panel.x + 35.f;
+    ui::text(fonts().name, Rect(nameX, top, 70.f, footerH), "pasta", t.text);
+    ui::text(fonts().detail, Rect(nameX + fonts().name.measure("pasta") + 4.f, top, 70.f, footerH), "/ loader",
+             t.textDim);
+
+    const bool busy = phase == Phase::downloading || phase == Phase::running;
+    const char* hint = phase == Phase::success ? "Closing automatically"
+                       : busy                  ? "Esc to cancel and close"
+                                               : "Esc to close";
+    ui::text(fonts().detail, Rect(panel.x, top, panel.w - 15.f, footerH), hint, t.textDim.alpha(0.8f),
+             AlignH::Right);
 }
 
 Actions App::frame(float dt, const ViewState& state) {
@@ -225,36 +399,51 @@ Actions App::frame(float dt, const ViewState& state) {
         m_successT = 0.f;
     }
 
-    const bool active = state.phase != Phase::idle;
-    m_statusBlend = anim(id("status.blend"), 0, active ? 1.f : 0.f, 10.f);
-
-    m_targetW = active ? 372.f : 320.f;
-    m_targetH = active ? 236.f : 184.f;
-    if (!m_sizeInit) {
-        m_curW = m_targetW;
-        m_curH = m_targetH;
-        m_sizeInit = true;
+    m_phaseT += dt;
+    if (state.phase != m_phase) {
+        m_phase = state.phase;
+        m_phaseT = 0.f;
+        m_progress = 0.f;
     }
-    core::spring(m_curW, m_velW, m_targetW, 260.f, 30.f, dt);
-    core::spring(m_curH, m_velH, m_targetH, 260.f, 30.f, dt);
 
-    const float scale = (1.f - m_closeT * 0.05f) * core::lerp(0.955f, 1.f, m_fadeIn);
-    const float panelW = std::floor(m_curW * scale);
-    const float panelH = std::floor(m_curH * scale);
-    m_panel = Rect(std::floor((g().width - panelW) * 0.5f), std::floor((g().height - panelH) * 0.5f), panelW, panelH);
+    // The panel is a fixed size in a slightly larger transparent window, so the drop shadow has room. It slides up a
+    // few pixels as it fades in, like a page arriving in the menu.
+    const float rise = (1.f - m_fadeIn) * 8.f;
+    m_panel = Rect(std::floor((g().width - kPanelWidth) * 0.5f),
+                   std::floor((g().height - kPanelHeight) * 0.5f) + std::floor(rise), kPanelWidth, kPanelHeight);
 
-    dl().shadow(m_panel.shrink(3.f), Col(0.f, 0.f, 0.f, 0.44f), 28.f, theme().radius, Vec2(0.f, 9.f));
-    dl().rect(m_panel, theme().body, theme().radius);
+    Theme& t = theme();
+    dl().shadow(m_panel.shrink(2.f), Col(0.f, 0.f, 0.f, 0.42f), 16.f, t.radius, Vec2(0.f, 6.f));
+    dl().rect(m_panel, t.window, t.radius);
 
-    dl().pushClip(m_panel);
-    screenList(m_panel, 1.f - m_statusBlend, actions);
-    screenStatus(m_panel, m_statusBlend, state, actions);
-    dl().popClip();
+    const char* section = state.phase == Phase::downloading ? "Updates"
+                          : state.phase == Phase::running   ? "Launching"
+                          : state.phase == Phase::success   ? "Ready"
+                          : state.phase == Phase::failure   ? "Problem"
+                                                            : "Loader";
+    titleBar(m_panel, kTitleBarHeight, "PASTA", section, g().time);
+    dl().border(m_panel.shrink(0.5f), t.borderLight, 1.f, t.radius - 0.5f);
 
-    titleBar(m_panel, kBarHeight, "PASTA", g().time);
+    const Rect closeBtn(m_panel.r() - 42.f, m_panel.y + (kTitleBarHeight - 28.f) * 0.5f, 28.f, 28.f);
+    if (closeButton("chrome.close", closeBtn) && !m_closing) requestClose();
 
-    Rect closeBtn(m_panel.r() - 30.f, m_panel.y + kBarHeight * 0.5f - 11.f, 22.f, 22.f);
-    if (closeButton("chrome.close", closeBtn) && !m_closing) m_closing = true;
+    const Rect cardRect(m_panel.x + 14.f, m_panel.y + kTitleBarHeight + 12.f, m_panel.w - 28.f,
+                        m_panel.h - kTitleBarHeight - 12.f - 12.f - 32.f);
+    const Rect body = cardRect.shrink(14.f);
+    ui::card(cardRect);
+
+    // Each screen fades in and settles upwards, so a phase change reads as a page arriving rather than a jump cut.
+    const size_t first = dl().mark();
+    switch (state.phase) {
+    case Phase::idle: screenIdle(body, state, actions); break;
+    case Phase::downloading: screenUpdate(body, state, actions); break;
+    case Phase::running: screenLaunch(body, state, actions); break;
+    case Phase::success: screenSuccess(body, state); break;
+    case Phase::failure: screenFailure(body, state, actions); break;
+    }
+    const float arrived = core::easeOutCubic(m_phaseT / 0.22f);
+    if (arrived < 1.f) dl().fadeFrom(first, arrived, (1.f - arrived) * 6.f);
+    drawFooter(m_panel, state.phase);
 
     return actions;
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include "core/types.h"
 #include "gfx/drawlist.h"
 #include "gfx/font.h"
@@ -22,26 +23,42 @@ struct Input {
     bool released = false;
 };
 
+// The loader uses the same surface palette as the current Astral menu: the slate window and cards, the muted text
+// roles, and the fixed lavender accent. Keep these values in step with menu_colors in src/ui/menu/internal.hpp.
 struct Theme {
-    Col body = Col::hex(0x171216, 1.f);
-    Col row = Col::hex(0x2B2024, 1.f);
-    Col barLeft = Col::hex(0x12090C, 1.f);
-    Col barRight = Col::hex(0x4A171C, 1.f);
-    Col barGlow = Col::hex(0xE4483A, 1.f);
-    Col text = Col::hex(0xF5F2EF, 1.f);
-    Col focus = Col::hex(0xF05A4B, 1.f);
-    float radius = 10.f;
+    // Opaque, unlike the menu: this window sits on the desktop, where other windows would show through the text.
+    Col window = Col::hex(0x2F2F36);
+    Col panel = Col(42.f / 255.f, 42.f / 255.f, 50.f / 255.f, 179.f / 255.f);
+    Col popup = Col::hex(0x1A1A22);
+    Col frame = Col::hex(0x3B3B42);
+    Col frameHover = Col::hex(0x4A4A53);
+    Col frameActive = Col::hex(0x565661);
+    Col accent = Col::hex(0xB4B4D0);
+    Col accentEnd = Col::hex(0xB4B4D0);
+    Col text = Col::hex(0xF8F8F2);
+    Col textDim = Col::hex(0xA1A1AA);
+    Col border = Col(1.f, 1.f, 1.f, 15.f / 255.f);
+    Col borderLight = Col(1.f, 1.f, 1.f, 30.f / 255.f);
+    Col warn = Col::hex(0xE6B566);
+    Col danger = Col(1.f, 0.45f, 0.48f);
+    Col ink = Col::hex(0x121214); // readable dark label on the lavender accent buttons
+    float radius = 6.f;
 };
 
+[[nodiscard]] inline Col mix_col(const Col& a, const Col& b, const float t) {
+    return Col(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
+
 struct Fonts {
-    gfx::Font title;
-    gfx::Font body;
-    gfx::Font caption;
+    gfx::Font title;   // Inter Bold 17.5: product name and status headings
+    gfx::Font header;  // Inter Bold 14: card section captions
+    gfx::Font name;    // Inter Bold 12.5: footer identity
+    gfx::Font body;    // Inter SemiBold 14: rows, buttons and the header page label
+    gfx::Font detail;  // Inter SemiBold 12: details, hints and the footer
 };
 
 struct AnimState {
     float value = 0.f;
-    float velocity = 0.f;
     bool initialized = false;
 };
 
@@ -57,6 +74,7 @@ struct Context {
     uint32_t hot = 0;
     uint32_t active = 0;
     uint32_t hotNext = 0;
+    std::vector<Rect> controls; // clickable areas of the last frame, so window dragging can leave them alone
     std::unordered_map<uint64_t, AnimState> anims;
 };
 
@@ -68,7 +86,7 @@ struct FontData {
 };
 
 Context& g();
-bool init(ID3D11Device* dev, const FontData& fonts);
+bool init(ID3D11Device* dev, const FontData& fonts, float scale);
 void shutdown();
 void newFrame(const Input& in, float dt, float width, float height);
 void endFrame();
@@ -82,11 +100,9 @@ uint32_t id(const char* str);
 float anim(uint32_t widget, int slot, float target, float speed);
 bool hovered(uint32_t widget, const Rect& r);
 bool clicked(uint32_t widget, const Rect& r);
+[[nodiscard]] bool over_control(const Vec2& p);
 
 void text(gfx::Font& font, const Rect& box, const char* str, const Col& col, AlignH h = AlignH::Left,
           AlignV v = AlignV::Middle, float tracking = 0.f);
-void textShadow(gfx::Font& font, const Rect& box, const char* str, const Col& col, AlignH h = AlignH::Left,
-                AlignV v = AlignV::Middle, float tracking = 0.f, float shadowAlpha = 0.55f,
-                float offsetY = 1.f);
 
 }

@@ -12,7 +12,7 @@ static void safeRelease(IUnknown*& p) {
     if (p) { p->Release(); p = nullptr; }
 }
 
-bool Device::create(HWND hwnd, int width, int height, float scale) {
+bool Device::create(HWND hwnd, int width, int height) {
     m_w = width;
     m_h = height;
 
@@ -55,15 +55,6 @@ bool Device::create(HWND hwnd, int width, int height, float scale) {
     if (FAILED(m_comp->CreateVisual(&m_visual))) return false;
 
     m_visual->SetContent(m_swap);
-    if (scale != 1.f) {
-        IDCompositionScaleTransform* transform = nullptr;
-        if (SUCCEEDED(m_comp->CreateScaleTransform(&transform)) && transform) {
-            transform->SetScaleX(scale);
-            transform->SetScaleY(scale);
-            m_visual->SetTransform(transform);
-            transform->Release();
-        }
-    }
     m_compTarget->SetRoot(m_visual);
     m_comp->Commit();
 
