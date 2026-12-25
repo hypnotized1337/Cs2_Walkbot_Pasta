@@ -45,6 +45,8 @@ PowerShell:
   `.github/workflows/build.yml` builds pull requests without publishing.
 - `debug-local` is the local Visual Studio 18 preset. It reuses `build/debug`. The `debug`, `release` and `profile`
   presets target Visual Studio 17 2022 for CI; do not change them to fix a local build.
+- README screenshots come from `tools/screenshots/capture.ps1` (target `pasta_screenshots`, excluded from normal builds);
+  see `docs/SCREENSHOTS.md`. Recapture them when a menu page or loader screen changes.
 - Configure embeds `configs/legit.cfg` as the built-in default profile. If that file is absent, CMake warns and falls
   back to an empty profile. Restore the file and reconfigure to re-embed the product default.
 - Debug is `/Od`; use Release or the `profile` preset for performance measurements.

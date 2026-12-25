@@ -12,6 +12,11 @@
 #include <game/state/entities.hpp>
 #include <cstdint>
 
+namespace ui
+{
+struct menu_render_test_access;
+}
+
 namespace game
 {
 
@@ -74,6 +79,8 @@ public:
                            std::uintptr_t only_pawn = 0, std::uintptr_t only_controller = 0) const;
 
 private:
+    friend struct ui::menu_render_test_access; // demo data for offscreen screenshots
+
     // Name, model and weapon caches and the per-pass scratch lists, kept between passes of the game worker.
     struct caches;
 

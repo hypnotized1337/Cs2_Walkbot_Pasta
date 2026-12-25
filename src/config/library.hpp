@@ -11,6 +11,11 @@
 #include <unordered_map>
 #include <vector>
 
+namespace ui
+{
+struct menu_render_test_access;
+}
+
 namespace config
 {
 // One file in the config folder. A file that fails validation is still listed, with its problem, so it can be
@@ -80,6 +85,8 @@ public:
     [[nodiscard]] const notice& last_notice() const noexcept { return m_notice; }
 
 private:
+    friend struct ui::menu_render_test_access; // a demo folder for offscreen screenshots
+
     struct cached_file
     {
         std::filesystem::file_time_type written{};

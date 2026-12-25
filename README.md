@@ -1,141 +1,251 @@
 # PASTA
 
-PASTA is a Windows x64 external assist for Counter-Strike 2. It reads game memory read-only and draws a separate DirectX 11 overlay: no injection, no driver.
+PASTA is a free, open-source assist for Counter-Strike 2 on Windows. It has an aimbot, a triggerbot, player ESP, grenade
+lineups, and a Walk Bot that can move and fight on its own.
 
-![PASTA menu hero](docs/images/hero.png)
+It runs as a separate program next to the game. It reads the game's memory without changing it, draws on a transparent
+window on top, and controls the game with normal mouse and keyboard input. It does not inject code into the game or
+install a driver.
 
+> [!WARNING]
+> Using this can get your account banned. No setting makes it safe from VAC, VAC Live, cooldowns or bans. Use it at your
+> own risk.
 
-## Features
+**[Download the latest version](https://github.com/hypnotized1337/Cs2_Walkbot_Pasta/releases/latest)**
 
-| Area | What it covers |
-| --- | --- |
-| Aimbot | Target selection, FOV modes, humanizer, prediction, multi-point aiming, RCS, penetration, and per-weapon-group overrides. |
-| Triggerbot | Hold, always-on, and toggle activation; seed modes; hitboxes; reaction time and hitchance; Auto Stop; penetration; predictive and lethal-only modes. |
-| Visuals | Player ESP, box and bar styles, info flags, chams, skeleton and hitboxes, sound ESP, item and projectile ESP, bomb ESP, radar, tracers, hitmarkers, hit sounds, visual no-flash/no-smoke, and crosshair. |
-| Interface | Astral-derived menu shell, icon navigation, accent-aware cards, shared HUD panels, and the config library. |
-| Lua API | Sandboxed Lua 5.4 scripting, script packages, autoload and hot reload, per-script controls, and the verified Web Radar package. |
-| Movement | Bunny Hop with a configurable activation key; requires CS2's jump action on a keyboard key. |
-| Grenades | Lineup helper with 12 maps and 1,122 lineups, plus trajectory preview with bloom, bounce points, and an endpoint. |
-| Walk Bot | Navigation-mesh routes and recordings, hunting, obstacle breaking, own aim, autofire, and the automation group. |
-| Automation | Auto Accept, Auto Rejoin, and Auto Disconnect for match flow. |
-| Misc | Game binds, language, DPI scale, overlay widgets, performance limits, diagnostics, logs, movement, grenades, and Lua scripts. |
-| Configs | Import, save, load, overwrite, rename, duplicate, and delete named configurations; choose the config folder. |
-| Overlays | Watermark, active binds, spectator list, and bomb information/timer. |
+![The Visuals page next to the ESP editor](docs/images/menu-visuals.png)
 
-Combat automation and Auto Buy live on the **Walk Bot** page. Their controls stay disabled while Walk Bot is off. Movement, grenades, and Lua scripts live in **Misc**.
+## Contents
 
-## What PASTA adds
+- [Getting started](#getting-started)
+- [The loader](#the-loader)
+- [Features](#features)
+- [Overlay panels](#overlay-panels)
+- [Using the menu](#using-the-menu)
+- [Configs and files](#configs-and-files)
+- [Lua scripts](#lua-scripts)
+- [Common problems](#common-problems)
+- [Building from source](#building-from-source)
+- [Credits and license](#credits-and-license)
 
-On top of Vesta's combat, visual, and walk-bot core:
+## Getting started
 
-- **Astral menu:** A rebuilt interface with top-level Aimbot, Triggerbot, Visuals, Walk Bot, Automation, Misc, and Configs pages, accent-aware cards, animated transitions, and Astral HUD panels.
-- **Walk Bot automation:** Spray Mode, Rear Defense, Auto Crouch, Auto Scope, Auto Bonus Weapon, Auto Knife, Auto Health Shot, Auto Pistol.
-- **Auto Pistol:** Hold left mouse and semi-automatic pistols keep firing as fast as they stay accurate.
-- **Walk Bot presets:** Legit, Medium and Rage.
+You need 64-bit Windows 10 or 11 and Counter-Strike 2.
 
-## Screenshots
+1. Download `pasta_loader.exe` from the [latest release](https://github.com/hypnotized1337/Cs2_Walkbot_Pasta/releases/latest).
+2. Open it and accept the administrator prompt. It downloads PASTA for you.
+3. Press **Load PASTA**. If Counter-Strike 2 is not running, the loader starts it.
+4. In the game, press **Insert** to open the menu. Press **End** to close PASTA.
+
+The first time PASTA runs, a short guide lets you choose the language and change these two keys.
+
+Without the loader: download `pasta.exe` from the same page, start Counter-Strike 2, then run it.
+
+## The loader
+
+The loader installs PASTA, keeps it up to date and starts it.
 
 | | |
 | --- | --- |
-| **Aimbot**<br>[![Aimbot tab](docs/images/menu-aimbot.png)](docs/images/menu-aimbot.png) | **Triggerbot**<br>[![Triggerbot tab](docs/images/menu-triggerbot.png)](docs/images/menu-triggerbot.png) |
-| **Visuals**<br>[![Visuals tab](docs/images/menu-visuals.png)](docs/images/menu-visuals.png) | **Walk Bot**<br>[![Walk Bot tab](docs/images/menu-walkbot.png)](docs/images/menu-walkbot.png) |
-| **Automation**<br>[![Automation tab](docs/images/menu-automations.png)](docs/images/menu-automations.png) | **Misc**<br>[![Misc tab](docs/images/menu-misc.png)](docs/images/menu-misc.png) |
-| **Configs**<br>[![Configs tab](docs/images/menu-configs.png)](docs/images/menu-configs.png) | **Overlays**<br>[![Watermark, active binds, spectator list, and bomb timer](docs/images/overlays.png)](docs/images/overlays.png) |
+| ![Loader home screen](docs/images/loader-home.png) | ![Loader downloading an update](docs/images/loader-update.png) |
+| **Home.** Shows whether PASTA is up to date. | **Updates.** Checks GitHub when it opens and downloads a newer version if there is one. |
+| ![Loader launch steps](docs/images/loader-launch.png) | ![Loader finished](docs/images/loader-ready.png) |
+| **Launching.** Starts the game and waits until it has loaded. Each step is listed. | **Ready.** PASTA is running, and the loader closes by itself. |
 
-## Quick start
+- PASTA is installed in `Documents\PASTA`.
+- If GitHub cannot be reached, the loader starts the version you already have.
+- If something fails, it tells you what went wrong and lets you try again.
+- You can drag the window from anywhere that is not a button. **Esc** cancels and closes it.
+- It asks for administrator rights so it can detect the game when Steam runs as administrator. PASTA itself does not ask
+  for them.
+- The loader updates PASTA, not itself. To get a newer loader, download it again.
 
-### Requirements
+## Features
 
-- Windows 10 or Windows 11, x64.
-- Counter-Strike 2.
-- Visual Studio 2022 with **Desktop development with C++**.
-- CMake 3.25+ and Git.
+### Aimbot
 
-### Build
+Moves your aim onto an enemy while a key is held, after a key press, or all the time.
 
-From the repository root:
+- Choose which body parts to aim at and how close to the crosshair an enemy must be.
+- The humanizer controls how natural the movement looks: speed, curve, reaction time and small errors.
+- Recoil control pulls the aim down as you spray.
+- It can shoot through walls when the damage is above a minimum you set.
+- It can hold back while you are jumping or flashed, or when smoke is in the way.
+- Pistols, SMGs, rifles, shotguns, snipers and heavy weapons can each have their own settings.
+
+| | |
+| --- | --- |
+| ![Aimbot page](docs/images/menu-aimbot.png) | ![Humanizer settings](docs/images/menu-aimbot-settings.png) |
+
+### Triggerbot
+
+Fires for you when your crosshair is on an enemy.
+
+- Set the delay, the body parts, and how likely the shot must be to hit.
+- Auto Stop stops your movement before the shot so it is accurate.
+- It can fire only when the shot would kill, and it can shoot through walls.
+- Settings can be different for each weapon type.
+
+![Triggerbot page](docs/images/menu-triggerbot.png)
+
+### Visuals
+
+Shows information that the game hides. The picture at the top of this page is the Visuals page. The ESP editor beside it
+shows a live preview, where you can drag each part to where you want it.
+
+| Tab | What it shows |
+| --- | --- |
+| Players | Box, name, weapon, health, armor, skeleton, view direction, colored models, arrows to enemies off screen, and rings where a sound was made. |
+| Items | Weapons, grenades and other equipment on the ground. |
+| Projectiles | Grenades in the air, how long they last, and the area a fire covers. |
+| Bomb | Who carries it, where it is planted, the time left, the damage you would take, and the safe area. |
+| Radar | Enemies, their details and grenades on the game's radar. |
+| Effects | Bullet lines, bullet impacts, hit markers, hit sounds, damage numbers, and weaker flash and smoke effects. |
+| Crosshair | Your own crosshair, which can also show whether a wall can be shot through. |
+
+**Legit Sync** limits player ESP to enemies you could already know about: ones you can see, ones on the radar, or ones you
+can hear.
+
+### Walk Bot
+
+Plays for you. It walks around the map, finds enemies and fights them.
+
+- **Presets:** Legit is the calmest, Medium is balanced, and Rage is the fastest. You can change any setting afterwards.
+- **Routes:** it picks random points on the map, or follows routes that you recorded by walking them yourself.
+- **On the way:** it opens doors, breaks vents and glass, and can hunt enemies it knows about.
+- **In a fight:** it has its own aim, can spray, reacts when it is hit, and can turn on enemies behind it.
+- **Target prediction (beta):** aims at where a moving enemy is about to be. It can also draw that position.
+
+![Walk Bot page](docs/images/menu-walkbot.png)
+
+The same page has smaller helpers. Turn the Walk Bot on to change them.
+
+| Helper | What it does |
+| --- | --- |
+| Auto Crouch | Crouches while the aim is on an enemy. |
+| Auto Scope | Uses the scope on sniper rifles. |
+| Auto Bonus Weapon | Picks up bonus weapons in Deathmatch. |
+| Auto Knife | Uses the knife on enemies that are very close. |
+| Auto Health Shot | Heals when your health is low and no enemy is near. Once on, it also works while the Walk Bot is off. |
+| Auto Weapon Switch | Changes to your other gun when the magazine is empty. |
+| Auto Reload | Reloads when no enemy can get a shot at you. |
+| Auto Pistol | Hold left mouse, and pistols that fire once per click keep firing as fast as they stay accurate. The same switch is on the Automation page, where it does not need the Walk Bot. |
+| Auto Buy | Buys the items you listed at the start of a round. Each game mode can have its own list. |
+
+### Match automation
+
+- **Auto Accept** accepts a match when it is found.
+- **Auto Rejoin** starts the game mode you chose again and joins your team.
+- **Auto Disconnect** leaves after a score or time that you set.
+
+![Automation page](docs/images/menu-automations.png)
+
+### Grenades and movement
+
+Found under **Misc**.
+
+- **Lineup Helper** shows where to stand and where to aim for 1,122 grenade throws on 12 maps: Ancient, Anubis, Cache,
+  Dust II, Inferno, Italy, Mirage, Nuke, Office, Overpass, Train and Vertigo.
+- **Lineup Aim Assist** aims the chosen throw and releases it for you. The default key is Mouse 5.
+- **Trajectory Preview** draws the path of the grenade in your hand, where it bounces and where it lands.
+- **Bunny Hop** jumps at the right moment while you hold a key. Jump must be set to a keyboard key in the game.
+
+![Lineup Helper settings](docs/images/menu-grenades.png)
+
+## Overlay panels
+
+Small panels you can leave on while you play: a status bar, active features, who is spectating you, and the bomb timer.
+There is also a log of shots and hits. Open the menu to drag a panel to a new place.
+
+![Status bar, active features, spectators and bomb timer](docs/images/overlays.png)
+
+## Using the menu
+
+- Icons at the top open the pages. A small dot means that feature is on.
+- The three dots on a row open its settings. Right-clicking the row does the same.
+- **Ctrl+F** searches every setting. **Ctrl+Tab** goes to the next page, and **Ctrl+1** to **Ctrl+7** open a page directly.
+- Language (English or Russian), menu size, panel opacity and the frame rate limit are in **Misc > Overlay**.
+- **OBS Bypass**, on the same page, hides the overlay from screen recordings while the menu is closed.
+
+![Overlay settings](docs/images/menu-misc.png)
+
+## Configs and files
+
+Changes are saved automatically. On the **Configs** page you can also save a setup under a name, load it later, import one
+from a friend, or choose another folder.
+
+![Configs page](docs/images/menu-configs.png)
+
+Everything is in `Documents\PASTA`:
+
+| Location | Contents |
+| --- | --- |
+| `pasta.exe` | PASTA, as installed by the loader. |
+| `configs\current.cfg` | Your current settings. Edit it only while PASTA is closed. |
+| `configs\hotkeys.cfg` | The menu key and the exit key. |
+| `configs\*.cfg` | Your saved configs, unless you chose another folder. |
+| `scripts` | Lua scripts. |
+| `logs` | Logs, useful when you report a problem. |
+
+## Lua scripts
+
+You can add features with Lua scripts. Open **Misc > Lua API**, press **Open folder**, put the script there and press
+**Refresh**.
+
+- Scripts can read game information, draw on the overlay and add their own settings to the menu.
+- They cannot open files or programs on your PC. They can press game keys only while the game is in front.
+- The included **Vesta Web Radar** script shows a radar in a web browser. It is the only script allowed to use the network
+  and start its own helper program.
+
+[`docs/lua/pasta_api_test.lua`](docs/lua/pasta_api_test.lua) is an example that uses the script functions.
+
+## Common problems
+
+**The loader says the update check failed.** Check your internet connection. If PASTA is already installed, you can still
+press Load PASTA.
+
+**The menu does not open.** Click into the game first, then press Insert. If you changed the key, it is saved in
+`Documents\PASTA\configs\hotkeys.cfg`.
+
+**The overlay does not show over the game.** Set the game to **Fullscreen Windowed** in its video settings.
+
+**A Walk Bot helper is greyed out.** Turn on **Enable Walk Bot** first.
+
+**The game runs slower.** In **Misc > Overlay**, turn off GPU Effects or lower the FPS limit.
+
+For anything else, use **Misc > General > Diagnostic Report** and open an
+[issue](https://github.com/hypnotized1337/Cs2_Walkbot_Pasta/issues). Read the report before you share it.
+
+## Building from source
+
+You need Visual Studio 2022 with **Desktop development with C++**, CMake 3.25 or newer, and Git.
 
 ```powershell
 cmake --preset release
 cmake --build --preset release --parallel
 ```
 
-The main output is `build/bin/pasta.exe`. The build also produces `build/bin/pasta_loader.exe`.
+This creates `pasta.exe` and `pasta_loader.exe` in `build/bin`.
 
-### Run
+| Folder | Contents |
+| --- | --- |
+| `src/features` | Aimbot, triggerbot, visuals, Walk Bot and grenades |
+| `src/ui` | Menu and overlay |
+| `src/game`, `src/simulation` | Reading the game, and bullet and map calculations |
+| `src/config`, `src/scripting` | Settings and Lua |
+| `loader` | The loader |
+| `tools/screenshots` | Makes the pictures on this page. See [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md) |
 
-Start Counter-Strike 2, then run `pasta.exe`. Press `Insert` to open or close the menu and `End` to exit PASTA.
+## Credits and license
 
-The menu key and exit key are saved in `Documents\PASTA\configs\hotkeys.cfg` by default, or in the config folder selected on the Configs page.
+PASTA is based on [Vesta](https://github.com/Read1dno/vesta) by Read1dno and is licensed under the Apache License 2.0. See
+[`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
-### Loader
+The menu design is adapted from **Astral-Remake** by kdt255, through the
+[hypnotized1337/Astral-Remake](https://github.com/hypnotized1337/Astral-Remake) fork. That code and its assets use the MIT
+license with the Commons Clause: see [`third_party/astral/LICENSE`](third_party/astral/LICENSE) and
+[`third_party/astral/THIRD_PARTY_NOTICES.md`](third_party/astral/THIRD_PARTY_NOTICES.md).
 
-`pasta_loader.exe` installs and launches `pasta.exe`. It requests administrator rights, checks the latest public GitHub release, and installs a newer `pasta.exe` in `Documents\PASTA` when needed. It uses the Windows Documents folder, including OneDrive redirection. It starts Steam and Counter-Strike 2 with `-applaunch 730` if the game is not running. It does not inject a DLL or modify the game.
+Other components and their licenses are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-## Lua API
-
-Open **Misc → Lua API** to manage scripts. PASTA scans `Documents\PASTA\scripts`; use **Open folder** to add a script or package, then **Refresh**.
-
-- **Script controls:** Enable, autoload, and hot reload each script. A script can expose text, buttons, toggles, sliders, selects, inputs, colors, and keybinds in its tile.
-- **Sandbox:** Scripts can read game state, draw overlays, handle events, and store per-script settings. They can press only game keys, and only while CS2 is focused; Windows, Alt, Escape, Enter, console, application, and browser keys are refused.
-- **Verified Web Radar:** The bundled **Vesta Web Radar** is the trusted package. It can launch its helper process and use network access; every other script stays in the sandbox.
-- **Examples:** The Lua API smoke test is `docs/lua/pasta_api_test.lua`. The bundled Web Radar source is `lua/scripts/Vesta Web Radar.lua`.
-
-## Movement
-
-Bunny Hop is under **Misc → Movement**. Enable it and bind an activation key. It requires CS2's jump action to be bound to a keyboard key; a mouse jump bind is rejected. It is off by default, pauses while Walk Bot owns movement, and stays out of a grenade lineup's crouch/run/jump sequence.
-
-Edge Jump is not included.
-
-## Grenades
-
-Open **Misc → Grenades**.
-
-- **Lineup Helper:** Draws map-specific lineups with stand and aim markers, throw type, and distance. It covers 12 maps and 1,122 lineups, is off by default, and works with the game's own grenade binds.
-- **Lineup Aim Assist:** Uses Mouse5 by default. It can settle the aim on the selected lineup and release the throw automatically.
-- **Trajectory Preview:** Shows the held grenade's path, live grenade trails, line and bloom styling, bounce points, and the end point. **Local Prediction Only** keeps the preview to the local simulation. It is off by default.
-
-## Customization
-
-- **DPI scale:** Misc → Overlay → Interface → DPI Scale (50% to 150%).
-- **Configs:** choose a folder on the Configs page, then save, load, import, overwrite, rename, duplicate, or delete `.cfg` files. Use **Open folder** to copy a config out; there is no separate Export button.
-- **Live settings:** `Documents\PASTA\configs\current.cfg` by default. Edit it only while PASTA is closed.
-- **Named configs:** `Documents\PASTA\configs` by default, or the folder selected on the Configs page. The choice is stored at `HKCU\Software\Vesta\ConfigFolder`.
-- **Lua scripts:** `Documents\PASTA\scripts`, managed from Misc → Lua API.
-- **Logs:** `Documents\PASTA\logs`.
-
-## Notes and limitations
-
-- PASTA is an external program. It reads game memory and draws an overlay; it does not inject or use a driver.
-- Use is at your own risk. You are responsible for following the terms of the games and services you use it with. No feature or configuration guarantees protection from VAC, VAC Live, cooldowns, or bans.
-- Auto Crouch acts only while an Aimbot or Triggerbot engagement is active.
-- The automation controls on the Walk Bot page are disabled while Walk Bot is off.
-- Edge Jump is not included.
-- The bundled Web Radar is the only trusted Lua package and can start a helper process; other scripts remain sandboxed.
-- Windows only.
-
-## Project structure
-
-```text
-src/app/          startup, runtime session, workers, trace support
-src/config/       settings, serialization, named-config library
-src/features/     aimbot, visuals, walk bot, automation, chams, grenades
-src/game/         process access, schemas, entities, input bindings
-src/simulation/   ballistics, collision, nav mesh, penetration
-src/scripting/    Lua runtime, sandbox, trusted Web Radar
-src/ui/           menu shell and pages, HUD, overlay
-lua/scripts/      bundled trusted Web Radar script
-docs/lua/         Lua API smoke test
-loader/           pasta_loader installer and launcher
-docs/images/      README screenshots
-```
-
-## Credits
-
-PASTA is a derivative of [Vesta](https://github.com/Read1dno/vesta) by Read1dno, under the Apache License 2.0.
-
-The menu presentation is adapted from **Astral-Remake** by kdt255, via the [hypnotized1337/Astral-Remake](https://github.com/hypnotized1337/Astral-Remake) fork. Astral first-party code and assets are covered by the MIT + Commons Clause license in [`third_party/astral/LICENSE`](third_party/astral/LICENSE); see [`third_party/astral/THIRD_PARTY_NOTICES.md`](third_party/astral/THIRD_PARTY_NOTICES.md).
-
-Third-party components include Dear ImGui, nlohmann/json, xorstr, FreeType, meshoptimizer, LZ4, Zstandard, ValveResourceFormat-derived KV3 parsing, cs2-dumper-derived schema traversal, Kenney interface sounds, and Inter. Full licenses and links are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-
-PASTA is licensed under the Apache License 2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+PASTA is not affiliated with Valve.
