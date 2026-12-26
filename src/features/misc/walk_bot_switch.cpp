@@ -213,7 +213,7 @@ bool walk_bot_t::auto_switch_engaged(const clock::time_point now) const
 {
     if (m_fight_target && now - m_fight_seen_at < k_engaged_grace)
         return true;
-    if (m_knife_target || m_knife_locked || m_rear_target)
+    if (m_knife_target || m_knife_locked)
         return true;
     // Watching the spot where an enemy hid: it can be back any moment, so the loaded gun stays up.
     if (m_lost_target)
@@ -341,8 +341,11 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
             log_auto_switch("release_timeout", m_auto_switch_source, m_auto_switch_source_type,
                             clip_of(m_auto_switch_source), weapon_text(m_auto_switch_target,
                                                                       m_auto_switch_target_slot, "target"),
-                            "aborted: no combat ack", clip_of(m_auto_switch_target), reloading_of(m_auto_switch_target));
-            release_auto_weapon_switch(false, true);
+                            "no combat ack; switching anyway", clip_of(m_auto_switch_target),
+                            reloading_of(m_auto_switch_target));
+            // The gun is empty, so there is no shot to wait for, and giving up costs half a second of the fight.
+            m_auto_switch_phase = auto_switch_phase::waiting;
+            m_auto_switch_action_at = now;
             return;
         }
         case auto_switch_phase::waiting:
@@ -618,7 +621,8 @@ void walk_bot_t::service_auto_weapon_switch(const player_state& player, const cl
         home_slot && !fighting && auto_bonus().owner() == auto_bonus_t::weapon_owner::none &&
         walk_logic::back_to_main(guns, current_weapon, since(m_auto_switch_engaged_at),
                                  since(m_auto_switch_switched_at),
-                                 std::chrono::milliseconds(std::clamp(cfg.switch_back_ms, 0, 3000))) &&
+                                 std::chrono::milliseconds(std::clamp(cfg.switch_back_ms, 0, 3000)),
+                                 auto_bonus().holds_bonus(current_weapon, now)) &&
         auto_bonus().claim_auto_switch_slot())
     {
         const auto main = std::ranges::find_if(

@@ -16,7 +16,7 @@ void menu_t::draw_aimbot()
     if (m_weapon_group < 0)
     {
         const auto aim_uses_key = global.aimbot_activation_mode != config::combat_profile::activation::always;
-        const auto targeting_rows = global.aimbot_enabled ? (aim_uses_key ? 9 : 8) : 1;
+        const auto targeting_rows = global.aimbot_enabled ? (aim_uses_key ? 10 : 9) : 1;
         card_in_column("targeting", "TARGETING", targeting_rows, 0,
                        [&]
                        {
@@ -27,6 +27,7 @@ void menu_t::draw_aimbot()
                                    keybind_row("Key", global.aimbot_key);
                                checks_row(global.aimbot_checks);
                                aim_parts_row(global.aimbot_hitbox_parts);
+                               fight_first_row(global.aimbot_target_choice);
                                fov_row(global.aimbot_fov, global.aimbot_fov_config, global.aimbot_draw_fov,
                                        global.aimbot_fov_color);
                                humanizer_row(global.aimbot_humanize, global.aimbot_smoothing, global.aimbot_humanizer);
@@ -55,11 +56,12 @@ void menu_t::draw_aimbot()
         card("override", "OVERRIDE SETTINGS", 1, [&] { toggle_row("Inherit Global Settings", group.use_global); });
         if (!group.use_global && global.aimbot_enabled)
         {
-            card_in_column("targeting", "TARGETING", 7, 0,
+            card_in_column("targeting", "TARGETING", 8, 0,
                            [&]
                            {
                                checks_row(group.aimbot_checks);
                                aim_parts_row(group.aimbot_hitbox_parts);
+                               fight_first_row(group.aimbot_target_choice);
                                fov_row(group.aimbot_fov, group.aimbot_fov_config, global.aimbot_draw_fov,
                                        global.aimbot_fov_color);
                                humanizer_row(group.aimbot_humanize, group.aimbot_smoothing, group.aimbot_humanizer);

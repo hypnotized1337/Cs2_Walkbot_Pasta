@@ -533,7 +533,7 @@ void end_row();
 // add nothing. The texts are in page_tips.cpp, and in walk_bot_page.cpp for that page.
 //
 // `panels` is the chain of open settings popups, innermost first, and is empty for a card row. It exists because a
-// label alone is ambiguous: "Distance" is a rear-defense radius on one card and a knife reach on another.
+// label alone is ambiguous: "Distance" is a knife reach on one card and an ESP range on another.
 using row_tip_lookup = const char* (*)(std::span<const std::string_view> panels, const char* label);
 
 class row_tip_scope
@@ -550,6 +550,31 @@ private:
     row_tip_lookup previous_lookup_;
     const char* previous_forced_ = nullptr;
     bool previous_immediate_ = false;
+};
+
+// Rows that do nothing while the switch above them is off: greyed out and locked, with one sentence that says what to
+// turn on. Settings keep their values.
+class locked_rows_scope
+{
+public:
+    locked_rows_scope(const bool locked, const row_tip_lookup lookup, const char* reason)
+        : locked_(locked), alpha_(locked ? 0.55f : 1.0f), tips_(lookup, locked ? reason : nullptr)
+    {
+        if (locked_)
+            ImGui::BeginDisabled();
+    }
+    ~locked_rows_scope()
+    {
+        if (locked_)
+            ImGui::EndDisabled();
+    }
+    locked_rows_scope(const locked_rows_scope&) = delete;
+    locked_rows_scope& operator=(const locked_rows_scope&) = delete;
+
+private:
+    bool locked_;
+    widget_alpha_scope alpha_;
+    row_tip_scope tips_;
 };
 
 // Names the settings popup whose rows are about to be submitted, so their lookups can be qualified by its label.

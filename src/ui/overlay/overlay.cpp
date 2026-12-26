@@ -9,6 +9,7 @@
 #include <game/memory/bound_services.hpp>
 #include <ui/presentation.hpp>
 #include <diagnostics/journal.hpp>
+#include <platform/windows/account_picture.hpp>
 #include <platform/windows/worker_control.hpp>
 #include <foundation/frame_schedule.hpp>
 #include <foundation/object_watch.hpp>
@@ -623,9 +624,10 @@ void overlay_t::build_frame()
         m_hud_panels.draw_spectator_list(interactive);
         if (!spectator_suppressed)
         {
-            m_hud_panels.draw_event_log(interactive);
             m_hud_panels.draw_keybind_list(interactive);
             m_hud_panels.draw_bomb_info(interactive);
+            // After the panels it has to stay clear of.
+            m_hud_panels.draw_event_log(interactive);
             m_hud_panels.draw_trigger_debug(interactive);
         }
     }
@@ -921,6 +923,7 @@ void overlay_t::shutdown() noexcept
     };
     release(m_ct_preview_texture);
     release(m_pasta_logo_texture);
+    release(m_user_picture_texture);
     for (auto& [steamid, avatar] : m_steam_avatars)
         release(avatar);
     m_steam_avatars.clear();
@@ -2272,6 +2275,13 @@ bool overlay_t::load_preview_asset()
     m_pasta_logo_texture = texture_from_png(m_device, resources::images::pasta_logo_png,
                                             sizeof(resources::images::pasta_logo_png), m_pasta_logo_width,
                                             m_pasta_logo_height);
+    // The screenshot tool replaces the name, and must not show the picture of whoever runs it either.
+    if (g_menu_user_name_override == nullptr)
+    {
+        const auto picture = platform::windows::read_account_picture();
+        std::uint32_t width{}, height{};
+        m_user_picture_texture = texture_from_png(m_device, picture.data(), picture.size(), width, height);
+    }
 
     if (uninitialize_com)
         ::CoUninitialize();

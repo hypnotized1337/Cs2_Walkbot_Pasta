@@ -151,6 +151,8 @@ struct general_profile
         bool show_loss{true};
         bool show_cpu{true};
         bool show_fps{true};
+        // The Windows name and picture. Off: it would be in every screenshot and stream.
+        bool show_profile{};
     } m_watermark{};
 
     // Movable panel (like the watermark) listing the players currently
@@ -165,7 +167,7 @@ struct general_profile
     struct event_log
     {
         bool enabled{false};
-        screen_layout layout{40.0f, 410.0f};
+        int position{0}; // 0 top left, 1 top right
         float duration{5.0f};
         int max_entries{5};
         bool show_shots{true};
@@ -206,18 +208,32 @@ struct general_profile
         int mode{random_points};
         bool hunt{false}; // heads for a known enemy instead, back to the route source when there is none
         bool look{true};  // turns the view along the way, yielding to aim, triggers, the menu and the player's mouse
+        // Relaxed Walking: slower eyes and steadier keys on the way, and a pause now and then. Milliseconds are averages.
+        bool relaxed_walk{false};
+        int relaxed_walk_amount{60};    // percent
+        int relaxed_walk_fight_ms{500}; // stands after a fight
+        int relaxed_walk_stop_ms{600};  // stands and looks round where a route ends
+        // Soft Spray: softer recoil control, a later release and short bursts with a rest between them.
+        bool soft_spray{false};
+        int soft_spray_amount{60}; // percent
+        int soft_spray_burst{0};   // shots, 0 for no limit
+        int soft_spray_rest_ms{200};
+        bool avoid_fire{false};      // walks round burning floor, waits when there is no way round, steps out of it
         bool breakables{true};       // breaks vents, boards and glass on the way with attack (doors are always opened)
         int record_key{VK_F8};       // starts and stops recording a route
         bool show_recordings{false}; // draws the recorded routes of this map and side
         // Fighting: its own aim (a player's hand: a quick smooth turn onto the chosen hitboxes, then tracking), the
         // trigger bot as autofire (its settings from the Triggerbot tab), and turning towards hits from unseen enemies.
         bool aim{true};
+        int target_choice{combat_profile::target_choice::crosshair}; // which enemy in sight is fought first
         float aim_speed{1.0f}; // the hand's speed: 1 is a quick player, 2 a very fast one
         int aim_hitboxes{combat_profile::aim_part::head}; // aim-part bitmask of the hitboxes it may aim at
         // Optional multipoint aim: the centre plus capsule ends and lateral points. Off keeps one centre per part.
         bool aim_multipoint{false};
         combat_profile::multipoint_settings aim_multipoint_config{};
         bool aim_body_lethal{true}; // takes a chest shot instead of the head when the chest shot would kill
+        bool aim_prefer_body{false};   // the body before the head; the head only when no body point is in sight
+        bool aim_avoid_one_tap{false}; // leaves the head alone until the enemy is down to half its health
         int aim_smoothing{20};      // extra ease on the fight hand: 0 mechanical, 100 calm
         float aim_jitter{0.08f};    // micro movement of the hand while it tracks, in degrees
         int aim_reaction_ms{100};   // how long a newly seen enemy must stay in sight before the fight starts
@@ -254,14 +270,6 @@ struct general_profile
         bool auto_knife_afk_only{true};
         int auto_knife_respawn_grace_ms{1500}; // a respawned enemy cannot be knifed before this grace has passed
         bool auto_knife_debug{false};          // draws each enemy's knife anchor, spawn, moved flag and eligibility
-        // Rear defense: an enemy in the cone behind the player is turned on at once. It has its own aim settings and
-        // can engage with the primary or the knife.
-        bool rear_defense{false};
-        float rear_defense_distance{600.0f};
-        float rear_defense_fov{120.0f}; // full width of the cone centred behind the view
-        int rear_defense_hitboxes{combat_profile::aim_part::head | combat_profile::aim_part::body};
-        int rear_defense_smoothing{10}; // 0 snaps, 100 turns like the normal fight hand
-        int rear_defense_weapon{0};     // 0 primary, 1 knife
         bool react_to_hits{true};
         // An enemy that goes behind cover: stand and watch the spot it left. Off walks on with the route.
         bool lost_enemy{false};
@@ -374,8 +382,6 @@ struct general_profile
     // Hold the game's duck bind while the aimbot is engaged with a live target; the duck is lifted when that target
 // dies or breaks the sight line.
     bool auto_crouch{false};
-    // Semi-automatic pistols fire like automatic ones: for the player while left mouse is held, and for the walk bot.
-    bool auto_pistol{false};
     struct auto_bonus
     {
         bool enabled{false};

@@ -7,6 +7,7 @@
 #include <game/memory/remote_pointer.hpp>
 #include <game/state/model_path.hpp>
 #include <diagnostics/journal.hpp>
+#include <diagnostics/rate_gate.hpp>
 #include <game/memory/bound_services.hpp>
 #include <simulation/collision_layers.hpp>
 
@@ -1268,8 +1269,10 @@ void collision_world::refresh_map_entities(std::stop_token stop)
         ++m_entity_render_revision;
         m_geometry_revision.fetch_add(1, std::memory_order_release);
     }
-    // Moving doors and props republish every few hundred milliseconds; the journal only needs the size changing.
-    if (built->m_triangles.size() != previous_entity_triangles)
+    // Moving doors and props republish every few hundred milliseconds, and every broken window changes the size: twice
+    // a minute is enough for the journal.
+    static diagnostics::rate_gate journal_gate{std::chrono::seconds(30)};
+    if (built->m_triangles.size() != previous_entity_triangles && journal_gate.allow())
         diagnostics::emit(diagnostics::event::map_geometry_entities, diagnostics::severity::information,
                           diagnostics::code_domain::mode, static_cast<std::uint32_t>(built->m_triangles.size()));
     diagnostics::performance::record_counter(diagnostics::performance::counter::map_geometry_published);

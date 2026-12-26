@@ -8,7 +8,7 @@ namespace config
 {
 // Ready-made walk bot behaviour. A preset owns the fighting style only: routes, automation, colors and keys stay the
 // user's. The menu shows the preset the settings match, so changing any of them by hand turns it into "Custom" and
-// nothing extra is stored.
+// nothing extra is stored. Smooth Aim, Soft Spray and Relaxed Walking are the user's as well: they go with any preset.
 enum class walk_preset : int
 {
     custom = 0,
@@ -30,6 +30,8 @@ enum class walk_preset : int
     walk.autofire = true;
     walk.react_to_hits = true;
     walk.aim_body_lethal = true;
+    walk.aim_prefer_body = pick(true, false, false);
+    walk.aim_avoid_one_tap = pick(true, false, false);
     walk.hunt = pick(false, false, true);
     walk.aim_speed = pick(0.7f, 1.2f, 2.5f);
     walk.aim_smoothing = pick(60, 25, 0);
@@ -43,10 +45,6 @@ enum class walk_preset : int
     walk.spray_settle_ms = pick(120, 60, 0);
     walk.spray_start_error = pick(1.0f, 1.5f, 2.5f);
     walk.spray_keep_error = pick(2.0f, 3.0f, 4.5f);
-    walk.rear_defense = pick(false, false, true);
-    walk.rear_defense_distance = pick(400.0f, 600.0f, 1500.0f);
-    walk.rear_defense_fov = pick(90.0f, 120.0f, 180.0f);
-    walk.rear_defense_smoothing = pick(60, 25, 0);
     return walk;
 }
 
@@ -54,11 +52,11 @@ enum class walk_preset : int
 {
     const auto style = [](const general_profile::walk_bot& w)
     {
-        return std::tie(w.look, w.aim, w.autofire, w.react_to_hits, w.aim_body_lethal, w.hunt, w.aim_speed,
+        return std::tie(w.look, w.aim, w.autofire, w.react_to_hits, w.aim_body_lethal,
+                        w.aim_prefer_body, w.aim_avoid_one_tap, w.hunt, w.aim_speed,
                         w.aim_smoothing, w.aim_jitter, w.aim_reaction_ms, w.aim_hitboxes, w.aim_multipoint,
                         w.aim_prediction, w.aim_prediction_max_ms, w.autofire_spray, w.spray_settle_ms,
-                        w.spray_start_error, w.spray_keep_error, w.rear_defense, w.rear_defense_distance,
-                        w.rear_defense_fov, w.rear_defense_smoothing);
+                        w.spray_start_error, w.spray_keep_error);
     };
     for (const auto preset : {walk_preset::legit, walk_preset::medium, walk_preset::rage})
     {

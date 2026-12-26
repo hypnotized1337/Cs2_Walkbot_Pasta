@@ -228,6 +228,7 @@ private:
     std::chrono::steady_clock::time_point m_sight_bad_at{};
     std::chrono::steady_clock::time_point m_waiting_since{};
     bool m_waiting_for_duck{};
+    std::chrono::steady_clock::time_point m_walk_fight_at{}; // the walk bot's own aim last had an enemy
     bool m_duck_wait_timed_out{};
 };
 
@@ -292,6 +293,14 @@ public:
     void end_bonus_tap();
     [[nodiscard]] bool claim_auto_switch_slot();
     [[nodiscard]] bool pickup_tap_pending() const;
+    // The gun the last pickup gave, 0 when none is known.
+    [[nodiscard]] std::uintptr_t bonus_weapon() const noexcept
+    {
+        return m_bonus_weapon.load(std::memory_order_acquire);
+    }
+    // Whether `weapon` is the bonus weapon, or came into the hand by a pickup this worker has not looked at yet. The
+    // movement worker asks before it goes back to the main weapon; without the second part it would win that race.
+    [[nodiscard]] bool holds_bonus(std::uintptr_t weapon, std::chrono::steady_clock::time_point now) const;
     // Clears the dry map, change history and Auto Bonus hold-off on a new map or life.
     void reset_weapon_automation();
 
@@ -335,8 +344,10 @@ private:
     std::atomic<weapon_owner> m_owner{weapon_owner::none};
     bool m_auto_knife_was_active{};
     bool m_auto_health_shot_was_active{};
-    std::uintptr_t m_tap_weapon{};
+    std::uintptr_t m_tap_weapon{}; // in hand when the key went down; written under m_automation_mutex
+    std::vector<std::uintptr_t> m_tap_carried{};
     std::chrono::steady_clock::time_point m_tap_watch_until{};
+    std::chrono::steady_clock::time_point m_tap_released{};
     std::atomic<std::uintptr_t> m_bonus_weapon{};
     std::chrono::steady_clock::time_point m_next_log{};
     std::string_view m_last_log_reason{};

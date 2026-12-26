@@ -13,6 +13,55 @@ namespace
 const std::unordered_map<std::string_view, const char*>& russian()
 {
     static const std::unordered_map<std::string_view, const char*> table{
+#include <render/text/tooltips_ru.inc>
+
+        // --- rows with a tooltip ------------------------------------------
+        {"Active Flags", "Активные флаги"},
+        {"Auto Health Shot", "Авто-шприц"},
+        {"Auto Knife", "Авто-нож"},
+        {"Behaviour", "Поведение"},
+        {"Edit Flag", "Изменить флаг"},
+        {"Enable Bunny Hop", "Включить банихоп"},
+        {"Floating Damage", "Всплывающий урон"},
+        {"Health Below", "Здоровье ниже"},
+        {"Hit Sound", "Звук попадания"},
+        {"Impact Cubes", "Метки попаданий"},
+        {"Keep Error", "Допуск в спрее"},
+        {"Knife Only When Target Is AFK", "Ножом только неподвижных"},
+        {"No Damage For", "Без урона"},
+        {"No Enemy Within", "Нет врагов ближе"},
+        {"Render Radius", "Радиус отрисовки"},
+        {"Respawn Grace (ms)", "Пауза после возрождения (мс)"},
+        {"Settle Before First Shot (ms)", "Пауза до первой пули (мс)"},
+        {"Shoot Speed", "Скорость для выстрела"},
+        {"Show Debug", "Показывать отладку"},
+        {"Show Decision Debug", "Отладка решений"},
+        {"Show Eligibility Debug", "Отладка целей"},
+        {"Spray Log (CSV)", "Лог спрея (CSV)"},
+        {"Start Error", "Начальный допуск"},
+        {"Stop Speed", "Скорость остановки"},
+        {"Use Bind", "Клавиша шприца"},
+        {"Weapon", "Оружие"},
+        {"World Hitmarker", "Хитмаркер в мире"},
+
+        // --- event log ---------------------------------------------------
+        {"Hit {0} in the {1} for {2} damage ({3} health left)", "Попадание: {0}, {1}, урон {2} (осталось {3} ХП)"},
+        {"Hit {0} for {1} damage ({2} health left)", "Попадание: {0}, урон {1} (осталось {2} ХП)"},
+        {"Hurt {0} with {1} for {2} damage ({3} health left)", "{1}: {0}, урон {2} (осталось {3} ХП)"},
+        {"an enemy", "враг"},
+        {"Enemy", "Враг"},
+        {"head", "голова"},
+        {"neck", "шея"},
+        {"chest", "грудь"},
+        {"stomach", "живот"},
+        {"left arm", "левая рука"},
+        {"right arm", "правая рука"},
+        {"left leg", "левая нога"},
+        {"right leg", "правая нога"},
+        {"Position", "Положение"},
+        {"Top Left", "Слева вверху"},
+        {"Top Right", "Справа вверху"},
+
         // --- navigation -------------------------------------------------
         {"Aimbot", "Аим"},
         {"Triggerbot", "Триггер"},
@@ -20,7 +69,6 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Misc", "Разное"},
 
         // --- menu hints --------------------------------------------------
-        {"Ctrl+F to search, Ctrl+Tab for the next page", "Ctrl+F — поиск, Ctrl+Tab — следующая страница"},
         {"Double-click the value to type, Ctrl+wheel to step", "Двойной щелчок по значению — ввод, Ctrl+колесо — шаг"},
         {"Right-click a row for its settings", "Правый щелчок по строке — настройки"},
         {"Turn on Master Switch to see the rest of the settings.",
@@ -51,6 +99,8 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Load", "Загрузить"},
         {"Name", "Название"},
         {"In use", "Используется"},
+        {"Unsaved changes", "Есть несохранённые изменения"},
+        {"Discard changes", "Отменить изменения"},
         {"Old format", "Старый формат"},
         {"Saved", "Сохранено"},
         {"Loaded", "Загружено"},
@@ -480,7 +530,7 @@ const std::unordered_map<std::string_view, const char*>& russian()
 
         // --- bomb esp ---------------------------------------------------
         {"STATES", "СОСТОЯНИЯ"},
-        {"SAFE ZONE (BAKED)", "БЕЗОПАСНАЯ ЗОНА"},
+        {"SAFE ZONE", "БЕЗОПАСНАЯ ЗОНА"},
         {"Enable Bomb ESP", "Включить ESP бомбы"},
         {"Show Carrier", "Носитель бомбы"},
         {"Show Planted", "Установленная"},
@@ -614,6 +664,8 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Own Aim", "Свой аим"},
         {"Hand Speed", "Скорость руки"},
         {"Body If Lethal", "Корпус, если смертельно"},
+        {"Prefer Body Aim", "Сначала корпус"},
+        {"Avoid One Taps", "Без ваншотов"},
         {"Autofire (Triggerbot Settings)", "Автоогонь (настройки триггербота)"},
         {"Autofire", "Автоогонь"},
         {"Spray Mode", "Режим спрея"},
@@ -628,6 +680,18 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Remember Hidden Enemies", "Помнить скрывшихся врагов"},
         {"Remember For (ms)", "Помнить (мс)"},
         {"React To Flashes", "Реакция на ослепление"},
+        {"Avoid Fire", "Обходить огонь"},
+        {"Relaxed Walking", "Спокойная ходьба"},
+        {"Soft Spray", "Мягкий спрей"},
+        {"Pause After Fights (ms)", "Пауза после боя (мс)"},
+        {"Pause At Stops (ms)", "Пауза на остановках (мс)"},
+        {"Burst Length", "Длина очереди"},
+        {"Rest Between Bursts (ms)", "Пауза между очередями (мс)"},
+        {"Fight First", "Первая цель"},
+        {"Nearest Crosshair", "Ближе к прицелу"},
+        {"Lowest Health", "Меньше здоровья"},
+        {"Looking At You", "Смотрит на вас"},
+        {"Closest", "Ближайший"},
         {"Show Recorded Routes", "Показывать записанные маршруты"},
         {"SUPPORT", "ПОДДЕРЖКА"},
         {"AUTO BUY", "АВТОЗАКУПКА"},
@@ -665,7 +729,6 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"At Least", "Не меньше"},
         {"Amount", "Сумма"},
         {"Auto Reload", "Автоперезарядка"},
-        {"Auto Pistol", "Авто-пистолет"},
         {"Custom", "Свой"},
         {"Legit", "Легит"},
         {"Rage", "Рейдж"},
@@ -705,7 +768,7 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"INTERFACE", "ИНТЕРФЕЙС"},
         {"LANGUAGE", "ЯЗЫК"},
         {"Language", "Язык"},
-        {"DPI Scale", "Масштаб DPI"},
+        {"Menu Size", "Размер меню"},
         {"Overlay Opacity", "Непрозрачность оверлея"},
 
         // --- misc: movement ---------------------------------------------
@@ -742,6 +805,7 @@ const std::unordered_map<std::string_view, const char*>& russian()
         {"Show Loss", "Лосс"},
         {"Show CPU Load", "Нагрузка CPU"},
         {"Show FPS", "FPS"},
+        {"Show Profile", "Профиль"},
 
         {"SPECTATOR LIST", "НАБЛЮДАТЕЛИ"},
         {"Show Spectators", "Список наблюдателей"},
@@ -872,6 +936,11 @@ const char* tr(const char* english)
     const auto& table = russian();
     const auto it = table.find(std::string_view{english});
     return it == table.end() ? english : it->second;
+}
+
+bool translated(const std::string_view english)
+{
+    return russian().contains(english);
 }
 
 std::string_view tr(std::string_view english)

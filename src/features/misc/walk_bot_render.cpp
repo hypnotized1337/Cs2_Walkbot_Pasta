@@ -279,10 +279,11 @@ void walk_bot_t::on_render(render::draw::draw_list& draw_list)
         }
         const auto range = cfg.mesh_distance;
         const auto lift = foundation::vec3{0.0f, 0.0f, 1.5f};
-        // Line of sight is refreshed for a slice of the edges every frame.
+        // Line of sight is refreshed for a slice of the edges every frame: all those nearby in about a tenth of a second.
         if (simulation::collision().valid() && !edges.empty())
         {
-            for (int checked = 0, scanned = 0; checked < 320 && scanned < static_cast<int>(edges.size()); ++scanned)
+            constexpr int k_checks = 64;
+            for (int checked = 0, scanned = 0; checked < k_checks && scanned < static_cast<int>(edges.size()); ++scanned)
             {
                 const auto index = m_edge_cursor;
                 m_edge_cursor = (m_edge_cursor + 1) % edges.size();

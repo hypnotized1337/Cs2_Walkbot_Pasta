@@ -23,6 +23,9 @@ constexpr row_tip k_combat[]{
 constexpr row_tip k_aimbot[]{
     {"", "Master Switch", "Turns the aimbot on. It moves your aim onto an enemy inside the FOV; it does not shoot."},
     {"", "Hitboxes", "The body parts it may aim at."},
+    {"", "Fight First",
+     "Which enemy inside the FOV it aims at first: the one nearest the crosshair, with the least health, looking at you, "
+     "or closest to you. It stays on its target unless another is clearly a better choice."},
     {"", "Lethal Only", "Aims at the body only when that shot would kill. The head is always allowed."},
     {"", "FOV", "How far from your crosshair an enemy may be for the aimbot to react."},
     {"FOV", "Mode", "Fixed is one size. Distance and Target make it larger up close and smaller far away."},
@@ -166,22 +169,25 @@ constexpr row_tip k_misc[]{
     {"", "First-run Guide", "Shows the introduction again."},
     {"", "Unload PASTA", "Closes PASTA. The game keeps running."},
     // Overlay
-    {"", "DPI Scale", "The size of this menu."},
+    {"", "Menu Size", "The size of this menu and the overlay panels."},
     {"", "FPS Limiter", "Limits how often the overlay is drawn. It does not limit the game."},
     {"", "GPU Effects", "Needed for chams, glow, No Flash and No Smoke. Off saves performance."},
     {"", "CPU Priority", "Who goes first when the processor is busy."},
     {"", "GPU Priority", "Who goes first when the graphics card is busy."},
     {"", "OBS Bypass", "Hides the overlay from screenshots, recordings and streams. While this menu is open, everything "
                        "is visible to them."},
-    {"", "Show Watermark", "The bar with FPS, ping and other values."},
+    {"", "Show Watermark", "The bar with FPS, ping and other values. FPS is the frame rate of the game."},
+    {"Show Watermark", "Show Profile", "Your Windows name and picture at the end of the bar. Other"
+                                       "s can see it in your screenshots and streams."},
     {"", "Show Spectators", "A list of the players who are watching you."},
     {"", "Show Event Log", "Short messages about your shots, hits and kills."},
+    {"Show Event Log", "Position", "The corner of the screen the messages appear in."},
     {"Show Event Log", "Events", "Which messages appear."},
     {"", "Show Active Binds", "A list of the features that are active right now."},
     {"Show Active Binds", "Always On Binds", "Lists features that need no key."},
     {"Show Active Binds", "Hold Binds", "Lists features that work while a key is held."},
     {"Show Active Binds", "Toggle Binds", "Lists features a key switches on and off."},
-    {"", "Show Bomb Info", "A panel with the time left and the defuse state after the plant."},
+    {"", "Show Bomb Info", "A panel with the time left and the defuse state after the plant. Needs Enable Bomb ESP on the Visuals page."},
     // Movement
     {"", "Enable Bunny Hop", "Jumps again the moment you land while the key is held. Paused while the Walk Bot is on."},
     // Grenades
@@ -200,6 +206,21 @@ constexpr row_tip k_misc[]{
     {"Trajectory Preview", "Local Prediction Only", "Leaves out the grenades other players throw."},
 };
 } // namespace
+
+std::vector<const char*> all_texts()
+{
+    std::vector<const char*> result{k_automation_locked_tip, k_walk_bot_off, k_items_off,
+                                    k_projectiles_off,       k_bomb_off,     k_crosshair_off};
+    for (const auto tips : {std::span<const row_tip>{k_combat}, std::span<const row_tip>{k_aimbot},
+                            std::span<const row_tip>{k_triggerbot}, std::span<const row_tip>{k_visuals},
+                            std::span<const row_tip>{k_misc}, walk_bot_tips(), automation_tips()})
+        for (const auto& tip : tips)
+        {
+            result.push_back(tip.label.data());
+            result.push_back(tip.text);
+        }
+    return result;
+}
 
 const char* find(const std::span<const row_tip> tips, const std::span<const std::string_view> panels,
                  const std::string_view label)

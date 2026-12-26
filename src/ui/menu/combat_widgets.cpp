@@ -21,6 +21,13 @@ void checks_row(config::combat_profile::legit_checks& checks)
     checks.flashed = (mask & 4) != 0;
 }
 
+void fight_first_row(int& choice)
+{
+    static constexpr const char* choices[]{"Nearest Crosshair", "Lowest Health", "Looking At You", "Closest"};
+    static_assert(std::size(choices) == config::combat_profile::target_choice::count);
+    select_row("Fight First", choice, choices);
+}
+
 void visibility_row(config::combat_profile::legit_checks& checks)
 {
     auto only_visible = checks.walls == config::combat_profile::wall_policy::block;

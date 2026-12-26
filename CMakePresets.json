@@ -30,7 +30,10 @@
       "displayName": "vesta Debug (local VS 18)",
       "description": "Debug build with the local Visual Studio 18 generator; reuses build/debug",
       "inherits": "msvc-vs18-base",
-      "binaryDir": "${sourceDir}/build/debug"
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": {
+        "VESTA_OUTPUT_NAME": "pasta_debug"
+      }
     },
     {
       "name": "release",

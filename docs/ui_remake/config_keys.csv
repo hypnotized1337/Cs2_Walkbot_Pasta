@@ -64,6 +64,7 @@ combat_global.aimbot_rcs.start_bullet,number,2,yes,Start Bullet
 combat_global.aimbot_rcs.yaw,number,100.0f,yes,Yaw Strength
 combat_global.aimbot_recoil_sync,boolean,false,no,
 combat_global.aimbot_smoothing,number,5,yes,Smoothing
+combat_global.aimbot_target_choice,number,0,yes,Fight First
 combat_global.aimbot_visible_only,boolean,true,no,
 combat_global.penetration_color_no.a,number,255,no,
 combat_global.penetration_color_no.b,number,0,no,
@@ -156,6 +157,7 @@ combat_overrides[*].aimbot_rcs.start_bullet,number,2,yes,Start Bullet
 combat_overrides[*].aimbot_rcs.yaw,number,100.0f,yes,Yaw Strength
 combat_overrides[*].aimbot_recoil_sync,boolean,false,no,
 combat_overrides[*].aimbot_smoothing,number,5,yes,Smoothing
+combat_overrides[*].aimbot_target_choice,number,0,yes,Fight First
 combat_overrides[*].aimbot_visible_only,boolean,true,no,
 combat_overrides[*].triggerbot_autostop,boolean,false,no,
 combat_overrides[*].triggerbot_autowall,boolean,true,no,
@@ -747,7 +749,6 @@ esp.m_sound.local_sync,boolean,false,yes,Local Sync
 esp.m_sound.radius,number,34.0f,yes,Ring Radius
 misc.auto_accept,boolean,true,yes,Auto Accept Match
 misc.auto_crouch,boolean,false,yes,Auto Crouch
-misc.auto_pistol,boolean,false,yes,Auto Pistol
 misc.cpu_priority,number,1,yes,CPU Priority
 misc.fps_limit,number,240,yes,Maximum FPS
 misc.gpu_priority,number,0,yes,GPU Priority
@@ -791,12 +792,8 @@ misc.m_bunny_hop.activation_key,number,32,yes,Activation Key
 misc.m_bunny_hop.enabled,boolean,false,yes,Enable Bunny Hop
 misc.m_event_log.duration,number,5.0f,yes,Duration
 misc.m_event_log.enabled,boolean,false,yes,Show Event Log
-misc.m_event_log.layout.anchor,number,0,no,
-misc.m_event_log.layout.offset_x,number,40.0f,no,
-misc.m_event_log.layout.offset_y,number,40.0f,no,
-misc.m_event_log.layout.scale,number,1.0f,no,
-misc.m_event_log.layout.version,number,1,no,
 misc.m_event_log.max_entries,number,5,yes,Maximum Entries
+misc.m_event_log.position,number,0,yes,Position
 misc.m_event_log.show_blocked,boolean,true,no,
 misc.m_event_log.show_hits,boolean,true,no,
 misc.m_event_log.show_info,boolean,true,no,
@@ -920,6 +917,8 @@ misc.m_spectator_list.position_y,number,40.0f,no,
 misc.m_spectator_list.show_avatars,boolean,true,no,
 misc.m_walk_bot.aim,boolean,true,yes,Own Aim
 misc.m_walk_bot.aim_body_lethal,boolean,true,yes,Body If Lethal
+misc.m_walk_bot.aim_prefer_body,boolean,false,yes,Prefer Body Aim
+misc.m_walk_bot.aim_avoid_one_tap,boolean,false,yes,Avoid One Taps
 misc.m_walk_bot.aim_hitboxes,number,1,yes,Hitboxes
 misc.m_walk_bot.aim_jitter,number,0.08f,yes,Jitter
 misc.m_walk_bot.aim_multipoint,boolean,false,yes,Multi-Point
@@ -960,6 +959,15 @@ misc.m_walk_bot.auto_weapon_switch.switch_back_ms,number,800,yes,Switch Back
 misc.m_walk_bot.auto_weapon_switch.switch_delay_ms,number,40,yes,Switch Delay
 misc.m_walk_bot.autofire,boolean,true,yes,Autofire (Triggerbot Settings)
 misc.m_walk_bot.autofire_spray,boolean,false,yes,Spray Mode
+misc.m_walk_bot.avoid_fire,boolean,false,yes,Avoid Fire
+misc.m_walk_bot.relaxed_walk,boolean,false,yes,Relaxed Walking
+misc.m_walk_bot.soft_spray,boolean,false,yes,Soft Spray
+misc.m_walk_bot.relaxed_walk_amount,number,60,yes,Smoothness
+misc.m_walk_bot.relaxed_walk_fight_ms,number,500,yes,Pause After Fights (ms)
+misc.m_walk_bot.relaxed_walk_stop_ms,number,600,yes,Pause At Stops (ms)
+misc.m_walk_bot.soft_spray_amount,number,60,yes,Smoothness
+misc.m_walk_bot.soft_spray_burst,number,0,yes,Burst Length
+misc.m_walk_bot.soft_spray_rest_ms,number,200,yes,Rest Between Bursts (ms)
 misc.m_walk_bot.breakables,boolean,true,yes,Break Obstacles
 misc.m_walk_bot.buy_edit,number,0,yes,Preset
 misc.m_walk_bot.buy_presets[*].custom,boolean,false,yes,Own Preset
@@ -995,12 +1003,6 @@ misc.m_walk_bot.path_color.r,number,120,yes,Route Color
 misc.m_walk_bot.path_thickness,number,2.0f,yes,Route Thickness
 misc.m_walk_bot.react_to_flashes,boolean,false,yes,React To Flashes
 misc.m_walk_bot.react_to_hits,boolean,true,yes,React To Hits
-misc.m_walk_bot.rear_defense,boolean,false,yes,Rear Defense
-misc.m_walk_bot.rear_defense_distance,number,600.0f,yes,Distance
-misc.m_walk_bot.rear_defense_fov,number,120.0f,yes,Rear FOV
-misc.m_walk_bot.rear_defense_hitboxes,number,3,yes,Hitboxes
-misc.m_walk_bot.rear_defense_smoothing,number,10,yes,Smoothing
-misc.m_walk_bot.rear_defense_weapon,number,0,yes,Weapon
 misc.m_walk_bot.record_key,number,119,yes,Record Route Key
 misc.m_walk_bot.route,number,0,yes,Routes
 misc.m_walk_bot.show_mesh,boolean,true,yes,Show Nav Mesh
@@ -1010,6 +1012,7 @@ misc.m_walk_bot.spray_keep_error,number,3.0f,yes,Keep Error
 misc.m_walk_bot.spray_log,boolean,false,yes,Spray Log (CSV)
 misc.m_walk_bot.spray_settle_ms,number,60,yes,Settle Before First Shot (ms)
 misc.m_walk_bot.spray_start_error,number,1.5f,yes,Start Error
+misc.m_walk_bot.target_choice,number,0,yes,Fight First
 misc.m_walk_bot.team,number,0,yes,Team
 misc.m_watermark.enabled,boolean,true,yes,Show Watermark
 misc.m_watermark.layout.anchor,number,0,no,
@@ -1023,6 +1026,7 @@ misc.m_watermark.show_cpu,boolean,true,yes,Show CPU Load
 misc.m_watermark.show_fps,boolean,true,yes,Show FPS
 misc.m_watermark.show_loss,boolean,true,yes,Show Loss
 misc.m_watermark.show_ping,boolean,true,yes,Show Ping
+misc.m_watermark.show_profile,boolean,false,yes,Show Profile
 misc.m_watermark.vertical,boolean,false,no,
 misc.menu_scale,number,1.0f,no,
 misc.obs_bypass,boolean,false,yes,OBS Bypass

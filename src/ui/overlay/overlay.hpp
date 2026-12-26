@@ -39,6 +39,8 @@ public:
     ID3D11DepthStencilView* dsv() const { return m_dsv; }
     ID3D11ShaderResourceView* ct_preview_texture() const { return m_ct_preview_texture; }
     ID3D11ShaderResourceView* pasta_logo_texture() const { return m_pasta_logo_texture; }
+    // The Windows account picture, or null when the account has none.
+    ID3D11ShaderResourceView* user_picture_texture() const { return m_user_picture_texture; }
     [[nodiscard]] std::uint32_t pasta_logo_width() const noexcept { return m_pasta_logo_width; }
     [[nodiscard]] std::uint32_t pasta_logo_height() const noexcept { return m_pasta_logo_height; }
     ID3D11ShaderResourceView* steam_avatar_texture(std::uint64_t steamid, std::string_view display_name = {});
@@ -218,6 +220,7 @@ private:
     ID3D11DepthStencilView* m_dsv{};
     ID3D11ShaderResourceView* m_ct_preview_texture{};
     ID3D11ShaderResourceView* m_pasta_logo_texture{};
+    ID3D11ShaderResourceView* m_user_picture_texture{};
     std::uint32_t m_pasta_logo_width{};
     std::uint32_t m_pasta_logo_height{};
     std::unordered_map<std::uint64_t, ID3D11ShaderResourceView*> m_steam_avatars{};

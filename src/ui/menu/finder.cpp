@@ -432,7 +432,8 @@ void menu_t::draw_finder_field()
     {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (!m_finder_open)
-            ImGui::SetTooltip("%s", render::localization::tr("Search"));
+            astral::widgets::glyph_hint(render::localization::tr("Search"), "Ctrl+F",
+                                        {ImGui::GetItemRectMax().x, ImGui::GetItemRectMin().y - 34.0f}, 1.0f);
     }
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
     {

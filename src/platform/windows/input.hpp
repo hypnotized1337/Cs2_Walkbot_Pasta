@@ -139,9 +139,6 @@ public:
     // Frees every owner's keys at once (the menu opening, shutdown).
     void clear_movement_gates() noexcept;
     [[nodiscard]] bool physical_key_down(std::uint16_t virtual_key) const noexcept;
-    // Follows the player's own left button apart from the clicks sent here (g_watched_primary). It needs a global mouse
-    // hook, so it is on only while someone needs the difference.
-    void watch_primary(bool enabled) noexcept;
     [[nodiscard]] bool key_gate_held() const noexcept { return m_gate_physical_down.load(std::memory_order_acquire); }
     // True when the last attempt to install the keyboard hook failed (the notice plate tells the player).
     [[nodiscard]] bool hook_failed() const noexcept { return m_hook_failed.load(std::memory_order_acquire); }
@@ -205,9 +202,6 @@ private:
     std::atomic<std::uint16_t> m_movement_gate_count{};
     mutable std::array<std::atomic<bool>, 256> m_injected_down{};
     HHOOK m_gate_hook{};
-    static LRESULT CALLBACK primary_proc(int code, WPARAM message, LPARAM parameter);
-    std::atomic<bool> m_primary_watch_wanted{};
-    HHOOK m_primary_hook{}; // gate thread only
 };
 
 // The gateway the application connected, for features and scripts that send input. Bound once at startup by the

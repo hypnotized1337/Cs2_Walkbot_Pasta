@@ -66,6 +66,8 @@ public:
 
     // The config last loaded or saved in this session, if it is still in the folder.
     [[nodiscard]] bool is_active(const library_entry& entry) const;
+    // The settings differ from that config as it was loaded or saved. Looked up at most twice a second.
+    [[nodiscard]] bool active_edited();
     // Why the last load or import was refused.
     [[nodiscard]] file::problem last_problem() const noexcept { return m_last_problem; }
 
@@ -97,6 +99,7 @@ private:
     [[nodiscard]] bool name_taken(std::string_view name, const std::filesystem::path& except = {}) const;
     [[nodiscard]] std::filesystem::path free_path_for(std::string_view name) const;
     [[nodiscard]] std::string unique_name(std::string_view base) const;
+    void set_active(const std::filesystem::path& path);
     outcome write(const std::filesystem::path& path, std::string_view name, const nlohmann::json& settings);
 
     bool m_folder_read{};
@@ -105,6 +108,9 @@ private:
     std::unordered_map<std::wstring, cached_file> m_cache{};
     std::chrono::steady_clock::time_point m_next_scan{};
     std::filesystem::path m_active{};
+    std::size_t m_active_settings{}; // fingerprint of the settings when m_active was loaded or saved
+    std::chrono::steady_clock::time_point m_next_compare{};
+    bool m_edited{};
     file::problem m_last_problem{};
     notice m_notice{};
 };

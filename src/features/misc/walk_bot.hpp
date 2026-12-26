@@ -38,6 +38,8 @@ public:
     void on_render(render::draw::draw_list& draw_list); // render thread
     // Asks the movement worker to drop everything that belonged to the previous map/match (route, nav graph,
     // bans, buy queue, scope and view state). Safe from any thread.
+    // Stepping out of a fire right now: Auto Stop must not hold the feet for a shot meanwhile.
+    [[nodiscard]] bool leaving_fire() const noexcept;
     void request_reset() noexcept { m_reset_requested.store(true, std::memory_order_release); }
 
 private:
@@ -130,7 +132,6 @@ private:
             aim,         // look straight at `point` (doors, breakables)
             check,       // look at `point` at a hand's pace: a corner or a doorway where an enemy could show up
             fight,       // the walk bot's own aim: onto `point` (the chosen enemy hitbox) quickly, then tracking it
-            rear,        // rear defense: turn onto `point` at once, with the rear settings
         };
         mode how{mode::route};
         foundation::vec3 point{};
@@ -139,6 +140,7 @@ private:
         int part{};      // fight: the config::combat_profile::aim_part bit of `point`
         foundation::vec3 velocity{}; // fight: how `point` moves against the eye, zero without prediction
         foundation::vec3 lead{};     // fight: how far `point` is ahead of the enemy
+        int allowed{};               // fight: the aim_part bits that may be shot on this enemy
     };
 
     // ---- reading the game
@@ -153,17 +155,15 @@ private:
             evade,  // a spawn-protected enemy close by: watch it and walk round it sideways
             react,  // hit by someone unseen: turn roughly towards where it came from, keep walking
             knife,  // close enemy: draw the knife, walk at it and secondary-attack
-            rear,   // enemy behind: turn at once and engage with its own aim/weapon settings
             hold,   // the enemy went behind cover: stand and watch the spot it left
             blind,  // flashed: no aim, no shot, a few steps back
         };
         kind what{kind::none};
         gaze view{};
         foundation::vec3 wish{}; // evade: the way to move
-        std::uintptr_t enemy{};  // knife/rear: the pawn being engaged
-        foundation::vec3 target{}; // knife/rear: its feet
-        float distance{};          // knife/rear: horizontal distance to it
-        int weapon{};              // rear: 0 primary, 1 knife
+        std::uintptr_t enemy{};  // knife: the pawn being engaged
+        foundation::vec3 target{}; // knife: its feet
+        float distance{};          // knife: horizontal distance to it
     };
     [[nodiscard]] combat_plan combat(const player_state& player, clock::time_point now);
     // Blinded: backwards, away from `from`, towards cover when some is near.
@@ -177,7 +177,6 @@ private:
     [[nodiscard]] bool set_secondary_control(owned_control& control, bool pressed);
     [[nodiscard]] bool set_scope_control(bool pressed);
     void handle_knife(const player_state& player, const combat_plan& plan, clock::time_point now);
-    void handle_rear(const player_state& player, const combat_plan& plan, clock::time_point now);
     // Draws the weapon the knife feature put away once the engagement is over.
     void restore_knife_weapon(const player_state* player, clock::time_point now);
     void draw_prediction(render::draw::draw_list& draw_list) const; // render thread
@@ -187,7 +186,8 @@ private:
     void ready_weapon(const player_state& player, clock::time_point now);
     void press_reload(clock::time_point now);
     // The hitboxes the autofire may shoot at this tick.
-    [[nodiscard]] int fire_parts(int aimed_part, int allowed_parts, clock::time_point now);
+    [[nodiscard]] int fire_parts(int aimed_part, int allowed_parts, bool prefer_body,
+                                 clock::time_point now);
     // Instead of staring along the route: now and then a look at a spot an enemy could come from.
     [[nodiscard]] gaze check_corners(const simulation::nav_graph& graph, const player_state& player, const gaze& along,
                                      clock::time_point now);
@@ -198,7 +198,7 @@ private:
     [[nodiscard]] std::shared_ptr<const path>
     build_path(const simulation::nav_graph& graph, const std::vector<step>& steps, const foundation::vec3& start) const;
     [[nodiscard]] bool plan_to(const simulation::nav_graph& graph, const player_state& player, std::uint32_t goal_area,
-                               const foundation::vec3& goal_point, bool require_direct);
+                               const foundation::vec3& goal_point, bool require_direct, bool keep_character = false);
     [[nodiscard]] bool plan_random(const simulation::nav_graph& graph, const player_state& player);
     [[nodiscard]] bool plan_hunt(const simulation::nav_graph& graph, const player_state& player, clock::time_point now);
     [[nodiscard]] bool plan_recording(const simulation::nav_graph& graph, const player_state& player);
@@ -207,6 +207,15 @@ private:
     // Everything that watches one route's progress. Movement worker only.
     void clear_route_watch();
     [[nodiscard]] float route_length(const std::vector<step>& steps, const foundation::vec3& start) const;
+
+    // ---- fire (walk_bot_fire.cpp)
+    void see_fire(bool wanted, const player_state& player);
+    [[nodiscard]] std::vector<bool> burning_areas(const simulation::nav_graph& graph) const; // empty without fire
+    // How far along the route the first burning stretch is.
+    [[nodiscard]] std::optional<float> fire_ahead(const path& route) const;
+    [[nodiscard]] bool wait_for_fire(const simulation::nav_graph& graph, std::shared_ptr<const path>& route,
+                                     const player_state& player, bool recorded, clock::time_point now);
+    [[nodiscard]] bool leave_fire(const player_state& player, clock::time_point now);
 
     // ---- moving (walk_bot_drive.cpp)
     [[nodiscard]] gaze drive(const simulation::nav_graph& graph, const path& route, const player_state& player,
@@ -289,7 +298,7 @@ private:
     clock::time_point m_knife_next_switch{};
     clock::time_point m_knife_next_attack{};
     clock::time_point m_knife_release{};
-    // The auto knife / rear-defense knife switches a gun away; this draws it back when the engagement ends.
+    // The auto knife switches a gun away; this draws it back when the engagement ends.
     bool m_knife_restore{};
     std::uintptr_t m_knife_restore_weapon{}; // the gun in hand before the knife
     clock::time_point m_knife_restore_at{};
@@ -317,9 +326,8 @@ private:
     }
     mutable std::mutex m_knife_watch_mutex{};
     std::unordered_map<std::uintptr_t, knife_watch> m_knife_watch{};
-    // Rear defense: the enemy it has latched, so the turn does not end as soon as the view reaches it.
-    std::uintptr_t m_rear_target{};
-    clock::time_point m_rear_next_switch{};
+    clock::time_point m_knife_threat_until{}; // somebody else was in sight: the gun stays out this long
+    void reload_empty_gun(clock::time_point now);
     clock::time_point m_draw_next{};
     int m_draw_attempts{};
     bool m_scope_wanted{};
@@ -358,11 +366,23 @@ private:
     foundation::vec3 m_heading{}; // smoothed walking direction
     std::deque<foundation::vec3> m_recent{};
     std::uintptr_t m_hunt_target{};
+    std::uintptr_t m_hunt_skip{}; // no way to this one was found: left out for a while
+    clock::time_point m_hunt_skip_until{};
     foundation::vec3 m_hunt_planned_at{};
     clock::time_point m_next_hunt_plan{};
     clock::time_point m_next_plan{};
     diagnostics::rate_gate m_idle_note{std::chrono::seconds(3)};
+    std::uint32_t m_idle_reason{}; // the last one written to the journal, and when
+    clock::time_point m_idle_noted_at{};
     std::mt19937 m_random{std::random_device{}()};
+
+    // Fire. The flames are read again every tick; empty while Avoid Fire is off.
+    std::vector<foundation::vec3> m_flames{};
+    foundation::vec3 m_fire_way{}; // the way out of the fire being stood in
+    clock::time_point m_next_fire_way{};
+    std::atomic<std::int64_t> m_leaving_fire_at{}; // clock ticks; Auto Stop reads it on other workers
+    clock::time_point m_next_fire_plan{};
+    bool m_fire_replan{}; // stepped out of a fire: the old route may start on its other side
 
     // Doors and breakables.
     obstacle m_obstacle{};
@@ -400,6 +420,13 @@ private:
     std::uintptr_t m_view_target{}; // what the aimbot held when the view was taken
     float m_noise_phase{};
     walk_logic::recoil_follow m_recoil_follow{};
+    // Smooth Aim and Relaxed Walking.
+    walk_logic::smooth_hand m_smooth_hand{};
+    float m_relaxed{};             // how strong Relaxed Walking is on this tick, 0..1
+    bool m_fought{};                 // the last tick was a fight
+    clock::time_point m_pause_until{}; // stands until then: after a fight or at a stop
+    bool m_pause_look{};             // looks at the corners meanwhile
+    foundation::vec3 m_pause_point{};
     foundation::vec3 m_aim_punch{}; // the last one read; the game rewrites it while it is being copied
     float m_rest_pitch{4.0f};
 
@@ -469,6 +496,11 @@ private:
     // The first key of the sequence was sent and the buy menu has not opened yet (m_bIsBuyMenuOpen).
     bool m_buy_waiting_menu{};
     clock::time_point m_buy_first_key{};
+    bool m_buy_opened{}; // the menu is open because of this feature, which also has to close it
+    int m_buy_closes{};
+    bool m_buy_again{}; // the menu never opened this round: one more try
+    int m_buy_tries{};
+    clock::time_point m_buy_retry_at{};
     // Where the feet were when they last made real headway: the stuck test by displacement. Speed alone misses
     // counter-strafing on one spot (the velocity flips back and forth and stays high).
     walk_logic::headway m_headway{};

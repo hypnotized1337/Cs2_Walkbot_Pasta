@@ -42,4 +42,16 @@ namespace simulation
     hitbox.index = hitbox_index;
     return aim_part_of(hitbox, hitgroup);
 }
+
+// Whether a hitbox may be hit with these parts selected. The neck counts as the body, but the game scores it as a head
+// hit: with the head switched off it is off, too.
+[[nodiscard]] inline bool aim_part_allowed(const game::hitbox_catalog::entry& hitbox, const int hitgroup,
+                                           const int mask) noexcept
+{
+    using part = config::combat_profile::aim_part;
+    const auto body_part = aim_part_of(hitbox, hitgroup);
+    if (body_part == part::body && hitgroup == game::rules::hitgroup::head && (mask & part::head) == 0)
+        return false;
+    return (mask & body_part) != 0;
+}
 } // namespace simulation

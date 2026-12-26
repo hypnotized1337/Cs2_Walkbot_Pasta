@@ -1169,6 +1169,31 @@ void tooltip_now(const char* text)
     if (text != nullptr) show_tooltip(text, 1.0f);
 }
 
+void glyph_hint(const char* name, const char* keys, const ImVec2 anchor, const float align)
+{
+    context_t& c = g_ctx;
+    // An explicit position keeps ImGui from placing the hint at the pointer, where it covers the glyphs next to it.
+    ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2(align, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(9.0f), px(6.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(c.m.popup_rounding));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, c.pal.tooltip);
+    if (ImGui::BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, ImGuiWindowFlags_None)) {
+        ImGui::PushFont(c.fonts.regular, body_size());
+        ImGui::PushStyleColor(ImGuiCol_Text, c.pal.text);
+        ImGui::TextUnformatted(name);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, px(8.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, c.pal.text_dim);
+        ImGui::TextUnformatted(keys);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::EndTooltip();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+}
+
 bool color_dot(const char* id_str, color_value_t* color, bool alpha)
 {
     ImGuiWindow* window = ImGui::GetCurrentWindow();

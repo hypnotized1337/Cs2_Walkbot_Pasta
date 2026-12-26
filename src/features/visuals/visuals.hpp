@@ -424,6 +424,7 @@ private:
         int damage{};
         bool killed{};
         std::chrono::steady_clock::time_point timestamp{};
+        int health_left{};
     };
     struct action_feedback_t
     {
@@ -435,6 +436,7 @@ private:
     {
         foundation::vec3 position{};
         std::chrono::steady_clock::time_point timestamp{};
+        int hitgroup{-1};
     };
     struct server_health_t
     {
@@ -456,6 +458,7 @@ private:
         foundation::vec3 position{};
         float radius{};
         std::chrono::steady_clock::time_point expires{};
+        const char* name{};
     };
     struct pending_nonbullet_damage_t
     {
@@ -464,6 +467,7 @@ private:
         int damage{};
         bool killed{};
         std::chrono::steady_clock::time_point timestamp{};
+        int health_left{};
     };
     std::vector<tracer_t> m_tracers{};
     std::vector<pending_shot_t> m_pending_shots{};
@@ -473,6 +477,8 @@ private:
     std::vector<damage_popup_t> m_damage_popups{};
     std::unordered_map<std::uintptr_t, int> m_known_health{};
     std::unordered_map<std::uint32_t, tracked_health_t> m_tracked_health{};
+    // Kept apart from the player list: a killed enemy can be gone from it before the hit is reported.
+    std::unordered_map<std::uintptr_t, std::string> m_enemy_names{};
     std::unordered_map<std::uintptr_t, local_utility_t> m_local_utility{};
     std::vector<utility_damage_source_t> m_utility_damage_sources{};
     std::vector<pending_nonbullet_damage_t> m_pending_nonbullet_damage{};
@@ -528,7 +534,7 @@ private:
     void resolve_action_feedback();
     void resolve_server_damage();
     void emit_confirmed_hit(std::uintptr_t pawn, const foundation::vec3& position, int damage, bool killed,
-                            bool correlate_trigger = true);
+                            int health_left, const char* utility = nullptr);
     void render_hitmarkers(render::draw::draw_list& draw_list, const render_snapshot& frame);
     void render_damage_numbers(render::draw::draw_list& draw_list, const render_snapshot& frame);
     void add_tracer(const foundation::vec3& start, const foundation::vec3& end, bool exact, float shot_time = 0.0f);

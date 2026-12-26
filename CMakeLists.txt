@@ -133,6 +133,7 @@ set(vesta_sources
     src/features/misc/walk_bot_view.cpp
     src/features/misc/walk_bot_combat.cpp
     src/features/misc/walk_bot_extras.cpp
+    src/features/misc/walk_bot_fire.cpp
     src/features/misc/walk_bot_switch.cpp
     src/features/misc/walk_bot_render.cpp
     src/features/misc/match_flow.cpp
@@ -167,6 +168,7 @@ set(vesta_sources
     src/ui/menu/scripts_page.cpp
     src/ui/menu/library_widgets.cpp
     src/ui/menu/guide_page.cpp
+    src/platform/windows/account_picture.cpp
     src/platform/windows/open_folder.cpp
     src/platform/windows/user_settings.cpp
     src/render/presentation.cpp

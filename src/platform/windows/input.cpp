@@ -12,7 +12,6 @@ namespace platform::windows
 namespace
 {
 constexpr UINT k_gate_changed_message = WM_APP + 0x321;
-constexpr UINT k_primary_watch_message = WM_APP + 0x322;
 
 // Rejected input is reported at most once per interval; it usually repeats every frame while it lasts
 // (secure desktop, UAC prompt, another integrity level in the foreground).
@@ -365,22 +364,6 @@ bool input_gateway::physical_key_down(const std::uint16_t virtual_key) const noe
     return physical_button_down(virtual_key);
 }
 
-void input_gateway::watch_primary(const bool enabled) noexcept
-{
-    if (m_primary_watch_wanted.exchange(enabled, std::memory_order_acq_rel) == enabled)
-        return;
-    if (const auto thread_id = m_gate_thread_id.load(std::memory_order_acquire))
-        ::PostThreadMessageW(thread_id, k_primary_watch_message, 0, 0);
-}
-
-LRESULT CALLBACK input_gateway::primary_proc(const int code, const WPARAM message, const LPARAM parameter)
-{
-    if (code == HC_ACTION && (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) &&
-        (reinterpret_cast<const MSLLHOOKSTRUCT*>(parameter)->flags & LLMHF_INJECTED) == 0)
-        g_watched_primary.store(message == WM_LBUTTONDOWN ? 1 : 0, std::memory_order_release);
-    return ::CallNextHookEx(nullptr, code, message, parameter);
-}
-
 LRESULT CALLBACK input_gateway::gate_proc(const int code, const WPARAM message, const LPARAM parameter)
 {
     auto* gateway = s_gate_owner.load(std::memory_order_acquire);
@@ -439,28 +422,6 @@ void input_gateway::gate_thread_main(const std::stop_token stop)
         m_gate_hook_ready.store(requested && m_gate_hook != nullptr, std::memory_order_release);
     };
 
-    const auto synchronize_primary = [this]
-    {
-        const bool wanted = m_primary_watch_wanted.load(std::memory_order_acquire);
-        if (wanted && !m_primary_hook)
-        {
-            // The button may already be held. A press sent from here is not the player's.
-            const bool down = (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && !injected_primary_down();
-            m_primary_hook = ::SetWindowsHookExW(WH_MOUSE_LL, primary_proc, ::GetModuleHandleW(nullptr), 0);
-            if (m_primary_hook)
-                g_watched_primary.store(down ? 1 : 0, std::memory_order_release);
-            else
-                diagnostics::emit(diagnostics::event::input_hook_failed, diagnostics::severity::error,
-                                  diagnostics::code_domain::win32, ::GetLastError());
-        }
-        else if (!wanted && m_primary_hook)
-        {
-            ::UnhookWindowsHookEx(m_primary_hook);
-            m_primary_hook = nullptr;
-            g_watched_primary.store(-1, std::memory_order_release);
-        }
-    };
-
     m_gate_thread_ready.store(true, std::memory_order_release);
     synchronize_hook();
     while (!stop.stop_requested() && ::GetMessageW(&message, nullptr, 0, 0) > 0)
@@ -468,11 +429,6 @@ void input_gateway::gate_thread_main(const std::stop_token stop)
         if (message.message == k_gate_changed_message)
         {
             synchronize_hook();
-            continue;
-        }
-        if (message.message == k_primary_watch_message)
-        {
-            synchronize_primary();
             continue;
         }
         ::TranslateMessage(&message);
@@ -483,12 +439,6 @@ void input_gateway::gate_thread_main(const std::stop_token stop)
     {
         ::UnhookWindowsHookEx(m_gate_hook);
         m_gate_hook = nullptr;
-    }
-    if (m_primary_hook)
-    {
-        ::UnhookWindowsHookEx(m_primary_hook);
-        m_primary_hook = nullptr;
-        g_watched_primary.store(-1, std::memory_order_release);
     }
     m_gate_hook_ready.store(false, std::memory_order_release);
     m_gate_thread_ready.store(false, std::memory_order_release);

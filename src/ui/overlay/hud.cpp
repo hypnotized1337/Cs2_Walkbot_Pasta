@@ -6,14 +6,17 @@
 #include <render/presentation.hpp>
 #include <game/input/bindings.hpp>
 #include <game/memory/bound_services.hpp>
+#include <game/state/constants.hpp>
 #include <game/state/services.hpp>
 #include <ui/presentation.hpp>
+#include <ui/astral/widgets.hpp>
 #include <features/aimbot/aimbot.hpp>
 #include <features/misc/auto_stop.hpp>
 #include <features/misc/misc.hpp>
 #include <features/visuals/event_log.hpp>
 #include <features/visuals/visuals.hpp>
 #include <render/text/localization.hpp>
+#include <ui/overlay/frame_rate.hpp>
 #include <ui/overlay/hud.hpp>
 #include <ui/overlay/overlay.hpp>
 #include <ui/overlay/system_notices.hpp>
@@ -169,26 +172,40 @@ private:
     std::chrono::steady_clock::time_point m_next{};
 };
 
-// Frames drawn by the overlay per second, counted over half-second windows.
+// The game's frames per second over half-second windows, not the overlay's: those say nothing about how the game runs.
+// Empty while the game has no frame counter to read.
 class frame_rate_counter
 {
 public:
-    int tick()
+    std::optional<int> tick()
     {
-        ++m_frames;
+        ++m_overlay_frames;
         const auto now = std::chrono::steady_clock::now();
-        if (now - m_window_start >= std::chrono::milliseconds(500))
+        const auto elapsed = now - m_window_start;
+        if (elapsed < std::chrono::milliseconds(500))
+            return m_value;
+        m_window_start = now;
+        const auto slot = game::bound_addresses().global_vars;
+        const auto globals = slot ? game::bound_memory().process.load<std::uintptr_t>(slot) : 0;
+        if (!slot) // the screenshot tool: there is no game, so its own frames stand in
+            m_value = m_overlay_frames * 2;
+        else if (globals)
+            m_value = m_game.update(game::bound_memory().process.load<std::uint32_t>(globals + k_frame_count),
+                                    std::chrono::duration<double>(elapsed).count());
+        else
         {
-            m_value = m_frames * 2;
-            m_frames = 0;
-            m_window_start = now;
+            m_game.reset();
+            m_value.reset();
         }
+        m_overlay_frames = 0;
         return m_value;
     }
 
 private:
-    int m_frames{};
-    int m_value{};
+    static constexpr std::uintptr_t k_frame_count = 0x4; // frames the game has drawn, in its global variables
+    int m_overlay_frames{};
+    ui::game_frame_rate m_game;
+    std::optional<int> m_value{};
     std::chrono::steady_clock::time_point m_window_start{std::chrono::steady_clock::now()};
 };
 
@@ -509,7 +526,6 @@ struct hud_state
     panel_drag watermark;
     ImVec2 watermark_size{};
     panel_drag spectators;
-    panel_drag events;
     panel_drag keybinds;
     panel_drag bomb;
     // Panels drawn earlier this frame, used only to keep the larger readability overlays from covering each other.
@@ -517,6 +533,8 @@ struct hud_state
     panel_bounds watermark_bounds{};
     panel_bounds spectator_bounds{};
     panel_bounds keybind_bounds{};
+    panel_bounds bomb_bounds{};
+    panel_bounds notice_bounds{};
     ui::notices::dismissals closed_notices;
     std::uint64_t loading_serial{};
     std::chrono::steady_clock::time_point loading_since{};
@@ -530,6 +548,8 @@ struct hud_state
         watermark_bounds = {};
         spectator_bounds = {};
         keybind_bounds = {};
+        bomb_bounds = {};
+        notice_bounds = {};
     }
 };
 
@@ -617,10 +637,20 @@ void migrate_screen_layout(config::general_profile::screen_layout& layout, const
     return box_top + (box_height - (bottom - top)) * 0.5f - top;
 }
 
+enum class chip_icon
+{
+    fps,
+    ping,
+    loss,
+    cpu
+};
+
 struct watermark_chip
 {
+    chip_icon icon{};
     char value[24]{};
     ImU32 value_color{};
+    int bars{}; // ping only: how many of the four signal bars are lit
 };
 
 struct watermark_chips
@@ -634,38 +664,70 @@ struct watermark_chips
     }
 };
 
-[[nodiscard]] watermark_chips collect_chips(const config::general_profile::watermark& cfg, const int fps,
+// The frame rate of the last few seconds, drawn as a row of thin bars beside its number.
+struct frame_rate_history
+{
+    std::array<float, 12> values{};
+    std::chrono::steady_clock::time_point next{};
+
+    void add(const int fps)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next)
+            return;
+        next = now + std::chrono::milliseconds(500); // the counter has a new value this often
+        std::ranges::rotate(values, values.begin() + 1);
+        values.back() = static_cast<float>(std::max(fps, 0));
+    }
+    // 0..1 of the best value shown. The lower half is cut off, so an ordinary wobble is already visible.
+    [[nodiscard]] float level(const std::size_t index) const
+    {
+        const auto best = std::ranges::max(values);
+        return best > 0.0f ? std::clamp(values[index] / best * 2.0f - 1.0f, 0.0f, 1.0f) : 0.0f;
+    }
+};
+
+[[nodiscard]] watermark_chips collect_chips(const config::general_profile::watermark& cfg, const std::optional<int> fps,
                                             const int ping, const float loss, const float cpu)
 {
     watermark_chips chips{};
     if (cfg.show_fps)
     {
         auto& c = chips.items[chips.count++];
-        std::snprintf(c.value, sizeof(c.value), "%d FPS", fps);
+        c.icon = chip_icon::fps;
+        if (fps)
+            std::snprintf(c.value, sizeof(c.value), "%d FPS", *fps);
+        else
+            std::snprintf(c.value, sizeof(c.value), "-- FPS");
         c.value_color = k_wm_text;
     }
     if (cfg.show_ping)
     {
         auto& c = chips.items[chips.count++];
-        std::snprintf(c.value, sizeof(c.value), "Ms %d", ping);
+        c.icon = chip_icon::ping;
+        std::snprintf(c.value, sizeof(c.value), "%d ms", ping);
         c.value_color = threshold_color(static_cast<float>(ping), 80.0f, 150.0f);
+        c.bars = ping <= 40 ? 4 : ping <= 80 ? 3 : ping <= 150 ? 2 : 1;
     }
     if (cfg.show_loss)
     {
         auto& c = chips.items[chips.count++];
-        std::snprintf(c.value, sizeof(c.value), "Loss %.0f%%", loss);
+        c.icon = chip_icon::loss;
+        std::snprintf(c.value, sizeof(c.value), "%.0f%% loss", loss);
         c.value_color = threshold_color(loss, 2.0f, 15.0f);
     }
     if (cfg.show_cpu)
     {
         auto& c = chips.items[chips.count++];
-        std::snprintf(c.value, sizeof(c.value), "CPU %.1f%%", cpu);
+        c.icon = chip_icon::cpu;
+        std::snprintf(c.value, sizeof(c.value), "%.1f%% CPU", cpu);
         c.value_color = threshold_color(cpu, 8.0f, 25.0f);
     }
     return chips;
 }
 
-// Fonts and spacing of the single-line watermark at the current scale.
+// Fonts and spacing of the single-line watermark at the current scale. Every length is a whole number of pixels: text
+// at a size in between is shrunk from the next one and blurs, and so do the thin bars of the icons.
 struct watermark_metrics
 {
     ImFont* brand_font{};
@@ -674,40 +736,128 @@ struct watermark_metrics
     float text_size{};
     float scale{}; // DPI times the user's scale
     float brand_width{};
-    float h_pad_left{};
-    float h_gap{};
+    float pad{};
+    float gap{};      // between two values
+    float icon{};     // side of an icon
+    float icon_gap{}; // between an icon and its value
+    float bar{};      // one bar of the frame rate graph
+    float bar_gap{};
+    float avatar{};   // 0 without the profile
+    const char* user_name{};
     ImVec2 horizontal_size{};
 
+    // Measured with every digit as a zero, so the panel does not twitch with each new number.
+    [[nodiscard]] float value_width(const watermark_chip& c) const
+    {
+        std::string text{c.value};
+        std::ranges::replace_if(text, [](const char letter) { return letter >= '0' && letter <= '9'; }, '0');
+        return std::ceil(text_width(text_font, text_size, text.c_str()));
+    }
+    [[nodiscard]] float graph_width() const
+    {
+        return (bar + bar_gap) * static_cast<float>(frame_rate_history{}.values.size()) - bar_gap;
+    }
     [[nodiscard]] float chip_width(const watermark_chip& c) const
     {
-        const auto value = text_width(text_font, text_size, c.value);
-        return value;
+        return icon + icon_gap + value_width(c) + (c.icon == chip_icon::fps ? icon_gap + graph_width() : 0.0f);
     }
 };
 
-// "PASTA" uses the menu's brand font (as the sidebar logo) at a much smaller size; the stats use its regular font.
 [[nodiscard]] watermark_metrics measure_watermark(const float dpi_scale, const float user_scale,
-                                                  const watermark_chips& chips)
+                                                  const watermark_chips& chips, const bool profile)
 {
     watermark_metrics m{};
     m.scale = dpi_scale * user_scale;
+    const auto px = [&m](const float value) { return std::max(1.0f, std::round(value * m.scale)); };
+    const auto& menu_fonts = ui::astral::widgets::get().fonts;
+    m.brand_size = px(k_hud_brand_size);
     m.brand_font = resolve_font(render::fonts().menu_brand_30, 1.0f).font;
-    m.brand_size = k_hud_brand_size * m.scale;
-    const auto text_style = resolve_hud_font(render::fonts().hud_text_40, k_hud_text_size * m.scale);
-    m.text_font = text_style.font;
-    m.text_size = text_style.size;
-    m.brand_width = text_width(m.brand_font, m.brand_size, k_wm_brand);
-
-    m.h_pad_left = k_hud_pad_x * m.scale;
-    const auto h_pad_right = k_hud_pad_x * m.scale;
-    const auto h_pad_y = k_hud_pad_y * m.scale;
-    m.h_gap = 8.0f * m.scale;
-    auto h_content = m.brand_width;
-    for (int i = 0; i < chips.count; ++i)
-        h_content += m.h_gap + m.chip_width(chips.items[i]);
-    m.horizontal_size = {h_content + m.h_pad_left + h_pad_right, std::max(m.brand_size, m.text_size) + h_pad_y * 2.0f};
-
+    m.text_size = px(k_hud_text_size);
+    m.text_font =
+        menu_fonts.regular ? menu_fonts.regular : resolve_hud_font(render::fonts().hud_text_40, m.text_size).font;
+    m.brand_width = std::ceil(text_width(m.brand_font, m.brand_size, k_wm_brand));
+    m.pad = px(k_hud_pad_x);
+    m.gap = px(15.0f);
+    m.icon = px(14.0f);
+    m.icon_gap = px(6.0f);
+    m.bar = px(2.0f);
+    m.bar_gap = px(1.0f);
+    auto width = m.pad * 2.0f + m.brand_width;
+    for (const auto& chip : chips.view())
+        width += m.gap + m.chip_width(chip);
+    if (profile)
+    {
+        m.avatar = px(21.0f);
+        m.user_name = ui::user_display_name();
+        width += m.gap + std::ceil(text_width(m.text_font, m.text_size, m.user_name)) + m.icon_gap + m.avatar;
+    }
+    m.horizontal_size = {width, std::max(m.brand_size, m.text_size) + px(k_hud_pad_y + 1.0f) * 2.0f};
     return m;
+}
+
+// Built from filled rectangles on whole pixels: at this size a drawn curve would only be a smudge.
+void draw_chip_icon(ImDrawList* draw, const watermark_chip& chip, const ImVec2 at, const float size, const ImU32 color)
+{
+    const auto unit = std::max(1.0f, std::round(size / 14.0f));
+    const auto box = [&](const float x0, const float y0, const float x1, const float y1, const ImU32 fill,
+                         const float rounding = 0.0f)
+    { draw->AddRectFilled({at.x + x0, at.y + y0}, {at.x + x1, at.y + y1}, fill, rounding); };
+    const auto dim = with_alpha(color, 0.30f);
+    switch (chip.icon)
+    {
+        case chip_icon::fps:
+        case chip_icon::ping:
+        {
+            // Three bars of a chart, or four rising signal bars of which a bad connection lights fewer.
+            constexpr std::array chart{0.55f, 1.0f, 0.75f};
+            constexpr std::array signal{0.30f, 0.53f, 0.77f, 1.0f};
+            const bool ping = chip.icon == chip_icon::ping;
+            const auto count = ping ? 4 : 3;
+            const auto space = unit;
+            const auto width = std::max(1.0f, std::floor((size - space * static_cast<float>(count - 1)) /
+                                                         static_cast<float>(count)));
+            for (int i = 0; i < count; ++i)
+            {
+                const auto height = std::round(size * (ping ? signal[static_cast<std::size_t>(i)]
+                                                            : chart[static_cast<std::size_t>(i)]));
+                const auto x = static_cast<float>(i) * (width + space);
+                box(x, size - height, x + width, size, ping && i >= chip.bars ? dim : color);
+            }
+            break;
+        }
+        case chip_icon::loss:
+        {
+            // Packets in a row, one of them missing.
+            const auto side = std::floor((size - unit * 2.0f) / 3.0f);
+            for (int row = 0; row < 3; ++row)
+                for (int column = 0; column < 3; ++column)
+                {
+                    const auto x = static_cast<float>(column) * (side + unit), y = static_cast<float>(row) * (side + unit);
+                    box(x, y, x + side, y + side, (row == 0 && column == 2) || (row == 1 && column == 1) ? dim : color);
+                }
+            break;
+        }
+        case chip_icon::cpu:
+        {
+            // A solid chip with a lighter core and three short pins on every side.
+            const auto pin_length = unit * 2.0f, rim = size - pin_length, body = rim - pin_length;
+            for (const auto place : {0.0f, 0.5f, 1.0f})
+            {
+                const auto pin = pin_length + unit + std::round((body - unit * 3.0f) * place);
+                box(pin, 0.0f, pin + unit, pin_length, color);
+                box(pin, rim, pin + unit, size, color);
+                box(0.0f, pin, pin_length, pin + unit, color);
+                box(rim, pin, size, pin + unit, color);
+            }
+            const auto wall = pin_length + unit * 2.0f, far_wall = size - wall;
+            box(pin_length, pin_length, rim, wall, color);
+            box(pin_length, far_wall, rim, rim, color);
+            box(pin_length, wall, wall, far_wall, color);
+            box(far_wall, wall, rim, far_wall, color);
+            box(wall, wall, far_wall, far_wall, dim);
+            break;
+        }
+    }
 }
 
 struct watermark_placement
@@ -738,26 +888,64 @@ struct watermark_placement
 }
 
 void draw_watermark_horizontal(ImDrawList* draw, const watermark_metrics& m, const watermark_chips& chips,
-                                const ImVec2 min, const ImVec2 max)
+                               const frame_rate_history& history, const ImVec2 min, const ImVec2 max)
 {
     const auto center_y = (min.y + max.y) * 0.5f;
-    auto x = min.x + m.h_pad_left;
-    draw_readability_text(draw, m.brand_font, m.brand_size, {x, center_y - m.brand_size * 0.5f},
-                           k_astral_hud_text, k_wm_brand);
+    const auto text_y = ink_centered_y(m.text_font, m.text_size, {"0F"}, min.y, max.y - min.y);
+    const auto icon_y = std::round(center_y - m.icon * 0.5f);
+    auto x = std::round(min.x + m.pad);
+    draw_readability_text(draw, m.brand_font, m.brand_size,
+                          {x, ink_centered_y(m.brand_font, m.brand_size, {k_wm_brand}, min.y, max.y - min.y)},
+                          k_astral_hud_text, k_wm_brand);
     x += m.brand_width;
     for (const auto& chip : chips.view())
     {
-        x += m.h_gap;
-        draw_readability_text(draw, m.text_font, m.text_size, {x, center_y - m.text_size * 0.5f},
-                               chip.value_color == k_wm_text ? k_astral_hud_text : chip.value_color, chip.value);
+        x += m.gap;
+        // The accent while all is well; a value that needs a look colours its icon too.
+        const bool normal = chip.value_color == k_wm_text;
+        draw_chip_icon(draw, chip, {x, icon_y}, m.icon, normal ? hud_accent() : chip.value_color);
+        const auto value_x = x + m.icon + m.icon_gap;
+        draw_readability_text(draw, m.text_font, m.text_size, {value_x, text_y},
+                              normal ? k_astral_hud_text : chip.value_color, chip.value);
+        if (chip.icon == chip_icon::fps)
+        {
+            auto bar_x = value_x + m.value_width(chip) + m.icon_gap;
+            for (std::size_t i = 0; i < history.values.size(); ++i, bar_x += m.bar + m.bar_gap)
+            {
+                const auto height = std::max(m.bar_gap, std::round(m.icon * 0.65f * history.level(i)));
+                draw->AddRectFilled({bar_x, icon_y + m.icon - height}, {bar_x + m.bar, icon_y + m.icon},
+                                    with_alpha(hud_accent(), 0.55f));
+            }
+        }
         x += m.chip_width(chip);
     }
+    if (m.avatar <= 0.0f)
+        return;
+    x += m.gap;
+    draw_readability_text(draw, m.text_font, m.text_size, {x, text_y}, k_astral_hud_text, m.user_name);
+    x += std::ceil(text_width(m.text_font, m.text_size, m.user_name)) + m.icon_gap;
+    const ImVec2 picture_min{x, std::round(center_y - m.avatar * 0.5f)};
+    const ImVec2 picture_max = picture_min + ImVec2{m.avatar, m.avatar};
+    if (auto* picture = ui::bound_overlay().user_picture_texture(); picture != nullptr)
+    {
+        draw->AddImageRounded(reinterpret_cast<ImTextureID>(picture), picture_min, picture_max, {0.0f, 0.0f},
+                              {1.0f, 1.0f}, IM_COL32_WHITE, m.avatar * 0.5f);
+        return;
+    }
+    const auto initial = ui::user_initial();
+    const auto size = std::round(m.avatar * 0.62f);
+    draw->AddCircleFilled((picture_min + picture_max) * 0.5f, m.avatar * 0.5f, with_alpha(hud_accent(), 0.35f), 24);
+    draw_readability_text(draw, m.text_font, size,
+                          {x + (m.avatar - text_width(m.text_font, size, initial.c_str())) * 0.5f,
+                           center_y - size * 0.5f},
+                          IM_COL32_WHITE, initial.c_str());
 }
 
 } // namespace
 
 struct panels::state : hud_state
 {
+    frame_rate_history fps_history;
 };
 
 panels::panels()
@@ -776,6 +964,7 @@ void panels::draw_watermark(const bool interactive)
     auto& state = *m_state;
     state.begin_panel_frame();
     const auto fps = state.frame_rate.tick();
+    state.fps_history.add(fps.value_or(0));
     const auto ping = state.ping.sample();
     const auto loss = state.instability.sample(ping);
     const auto cpu = state.cpu.sample();
@@ -783,7 +972,7 @@ void panels::draw_watermark(const bool interactive)
 
     const auto dpi_scale = readability_dpi_scale();
     cfg.layout.scale = std::clamp(cfg.layout.scale, 0.55f, 2.0f);
-    const auto metrics = measure_watermark(dpi_scale, cfg.layout.scale, chips);
+    const auto metrics = measure_watermark(dpi_scale, cfg.layout.scale, chips, cfg.show_profile);
     const auto placement = place_watermark(cfg, metrics, state.watermark, state.watermark_size, interactive, dpi_scale);
 
     const auto min = placement.min;
@@ -795,7 +984,7 @@ void panels::draw_watermark(const bool interactive)
     // Content is clipped to the animated panel so it reveals/hides cleanly while
     // the box grows or shrinks.
     draw->PushClipRect(min, max, true);
-    draw_watermark_horizontal(draw, metrics, chips, min, max);
+    draw_watermark_horizontal(draw, metrics, chips, state.fps_history, min, max);
     draw->PopClipRect();
 }
 
@@ -954,72 +1143,145 @@ panel_bounds draw_compact_panel(const char* title, const std::vector<compact_pan
 }
 } // namespace
 
+// Short messages in a corner of the screen, each on its own soft plate: a quiet sentence with its names and numbers
+// picked out in the colour of what happened. The newest is at the bottom.
 void panels::draw_event_log(const bool interactive)
 {
-    auto& cfg = config::general_settings.m_event_log;
+    using features::visuals::event_kind;
+    using features::visuals::k_event_mark;
+    const auto& cfg = config::general_settings.m_event_log;
     if (!cfg.enabled)
         return;
-    const auto maximum = std::clamp(cfg.max_entries, 1, 5);
-    auto entries = features::visuals::event_log().snapshot(cfg.duration, maximum);
-    if (entries.empty() && !interactive)
-        return;
+    auto entries = features::visuals::event_log().snapshot(cfg.duration, std::clamp(cfg.max_entries, 1, 5));
     const auto now = std::chrono::steady_clock::now();
-    const auto dpi = overlay_dpi_scale();
-    cfg.layout.scale = std::clamp(cfg.layout.scale, 0.55f, 2.0f);
-    const auto metric = dpi * cfg.layout.scale;
-    const auto style = resolve_font(render::fonts().menu_regular_12, cfg.layout.scale);
-    auto* font = style.font;
-    const auto font_size = style.size;
-    const auto row_height = std::max(30.0f * metric, font_size + 16.0f * metric);
-    const auto gap = 6.0f * metric;
-    auto width = 172.0f * metric;
-    for (const auto& entry : entries)
-        width = std::max(width, font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, entry.text.c_str()).x + 30.0f * metric);
-    const auto visible_rows = std::max<std::size_t>(entries.size(), interactive ? 1 : 0);
-    const ImVec2 bounds{width, visible_rows * row_height + (visible_rows ? visible_rows - 1 : 0) * gap};
-    const screen_ui_space ui_space{};
-    const auto display = ui_space.display(), position_scale = ui_space.position_scale();
-    migrate_screen_layout(cfg.layout, bounds, display, dpi, position_scale);
-    auto anchor = resolve_screen_layout(cfg.layout, bounds, display, dpi, position_scale);
-    anchor = clamp_to_display(m_state->events.update(interactive, anchor, bounds), bounds, display);
-    if (m_state->events.active())
-        capture_screen_layout(cfg.layout, anchor, bounds, display, dpi, position_scale);
-    auto* draw = ImGui::GetForegroundDrawList();
     if (entries.empty())
     {
-        const ImVec2 maximum_pos{anchor.x + width, anchor.y + row_height};
-        draw->AddRectFilled(anchor, maximum_pos, k_wm_bg, 9.0f * metric);
-        draw->AddRect(anchor, maximum_pos, k_wm_border, 9.0f * metric);
-        draw->AddText(font, font_size, anchor + ImVec2{15.0f * metric, (row_height - font_size) * 0.5f}, k_wm_muted,
-                      render::localization::tr("No active entries"));
-        return;
+        if (!interactive)
+            return;
+        // While the menu is open an example shows where the messages will be and what they look like.
+        namespace group = game::rules::hitgroup;
+        const auto name = std::string{render::localization::tr("Enemy")};
+        const auto shown = now - std::chrono::milliseconds(200);
+        const auto example = [&](const features::visuals::hit_report& hit, const event_kind kind)
+        {
+            features::visuals::event_log_entry entry{};
+            entry.text = features::visuals::describe_hit(hit);
+            entry.kind = kind;
+            entry.timestamp = shown;
+            entries.push_back(std::move(entry));
+        };
+        example({name, -1, "HE Grenade", 14, 86}, event_kind::hit);
+        example({name, group::stomach, nullptr, 86, 0}, event_kind::kill);
     }
-    for (std::size_t i = 0; i < entries.size(); ++i)
+
+    const auto metric = readability_dpi_scale();
+    // Whole pixels throughout. ImGui bakes letters at whole sizes and shrinks them to a size in between, which blurs them.
+    const auto px = [metric](const float value) { return std::max(1.0f, std::round(value * metric)); };
+    const auto text_size = px(15.0f);
+    const auto pad = px(11.0f), height = px(29.0f), gap = px(5.0f), margin = px(14.0f), rounding = px(7.0f);
+    const auto& menu_fonts = ui::astral::widgets::get().fonts;
+    auto* fallback = resolve_hud_font(render::fonts().hud_text_40, text_size).font;
+    // The menu's font, unless a player name has letters it does not know.
+    const auto font_for = [&](const std::string_view text, const bool marked)
     {
-        const auto& entry = entries[i];
+        auto* font = marked ? menu_fonts.bold : menu_fonts.regular;
+        if (!font)
+            return fallback;
+        for (const char* at = text.data(); at < text.data() + text.size();)
+        {
+            unsigned int letter = 0;
+            at += std::max(1, ImTextCharFromUtf8(&letter, at, text.data() + text.size()));
+            if (letter > 0xFFFF || !font->IsGlyphInFont(static_cast<ImWchar>(letter)))
+                return fallback;
+        }
+        return font;
+    };
+    // Calls `visit(part, font, marked, width)` for every stretch of one message.
+    const auto each_part = [&](const std::string& text, const auto& visit)
+    {
+        bool marked = false;
+        for (std::string_view rest{text}; !rest.empty(); marked = !marked)
+        {
+            const auto end = rest.find(k_event_mark);
+            if (const auto part = rest.substr(0, end); !part.empty())
+            {
+                auto* font = font_for(part, marked);
+                visit(part, font, marked,
+                      font->CalcTextSizeA(text_size, FLT_MAX, 0.0f, part.data(), part.data() + part.size()).x);
+            }
+            if (end == std::string_view::npos)
+                break;
+            rest.remove_prefix(end + 1);
+        }
+    };
+    const auto display = screen_ui_space{}.display();
+    const bool right = cfg.position == 1;
+    const auto lifetime = std::max(0.5f, cfg.duration);
+    const auto smooth = [](const float value)
+    {
+        const auto t = std::clamp(value, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const auto width_of = [&](const std::string& text)
+    {
+        auto width = pad * 2.0f;
+        each_part(text, [&](std::string_view, ImFont*, bool, const float part) { width += part; });
+        return std::ceil(width);
+    };
+
+    // The column starts in the corner, below whatever other panel is already there.
+    auto widest = 0.0f;
+    for (const auto& entry : entries)
+        widest = std::max(widest, width_of(entry.text));
+    const auto total = static_cast<float>(entries.size()) * (height + gap);
+    auto top = margin;
+    const auto column_x = right ? display.x - margin - widest : margin;
+    const panel_bounds taken[]{m_state->notice_bounds, m_state->watermark_bounds, m_state->spectator_bounds,
+                               m_state->keybind_bounds, m_state->bomb_bounds};
+    for (std::size_t pass = 0; pass < std::size(taken); ++pass)
+        for (const auto& panel : taken)
+            if (panel_bounds{{column_x, top}, {column_x + widest, top + total}, true}.overlaps(panel))
+                top = panel.max.y + gap * 2.0f;
+
+    auto* draw = ImGui::GetForegroundDrawList();
+    // Darker than the menu's cards and without an outline: it has to be read over a bright wall at a glance.
+    const auto body = with_alpha(IM_COL32(26, 27, 37, 255), std::clamp(hud_opacity(), 0.76f, 0.90f));
+    const auto sentence = IM_COL32(190, 192, 204, 255);
+    auto y = top;
+    for (const auto& entry : entries)
+    {
         const auto age = std::chrono::duration<float>(now - entry.timestamp).count();
-        const auto lifetime = std::max(0.5f, cfg.duration);
-        const auto fade_in = std::clamp(age / 0.16f, 0.0f, 1.0f);
-        const auto fade_out = std::clamp((lifetime - age) / 0.55f, 0.0f, 1.0f);
-        const auto alpha = fade_in * fade_in * (3.0f - 2.0f * fade_in) * fade_out * fade_out * (3.0f - 2.0f * fade_out);
-        const auto rise = std::clamp(age / lifetime, 0.0f, 1.0f) * 8.0f * metric;
-        const auto slide = (1.0f - fade_in) * 18.0f * metric;
-        const ImVec2 minimum{anchor.x + slide, anchor.y + static_cast<float>(i) * (row_height + gap) - rise};
-        const ImVec2 maximum_pos{minimum.x + width, minimum.y + row_height};
-        const auto accent = entry.kind == features::visuals::event_kind::kill      ? IM_COL32(255, 112, 135, 255)
-                            : entry.kind == features::visuals::event_kind::hit     ? IM_COL32(120, 215, 255, 255)
-                            : entry.kind == features::visuals::event_kind::blocked ? IM_COL32(245, 190, 95, 255)
-                                                                                   : IM_COL32(180, 188, 215, 255);
-        draw->AddRectFilled(minimum, maximum_pos, with_alpha(k_wm_bg, alpha), 9.0f * metric);
-        draw->AddRect(minimum, maximum_pos, with_alpha(k_wm_border, alpha), 9.0f * metric, ImDrawFlags_None,
-                      std::max(1.0f, metric));
-        draw->AddRectFilled(minimum, {minimum.x + 3.0f * metric, maximum_pos.y}, with_alpha(accent, alpha),
-                            9.0f * metric, ImDrawFlags_RoundCornersLeft);
-        draw->AddText(font, font_size, minimum + ImVec2{15.0f * metric, (row_height - font_size) * 0.5f},
-                      with_alpha(k_wm_text, alpha), entry.text.c_str());
+        const auto shown = smooth(age / 0.16f), leaving = smooth((lifetime - age) / 0.45f);
+        const auto alpha = shown * leaving;
+        const auto width = width_of(entry.text);
+        const auto slide = (1.0f - shown) * 12.0f * metric * (right ? 1.0f : -1.0f);
+        const ImVec2 minimum{std::round((right ? display.x - margin - width : margin) + slide), std::round(y)};
+        const ImVec2 maximum{minimum.x + width, minimum.y + height};
+        const auto highlight = entry.kind == event_kind::kill      ? IM_COL32(255, 142, 156, 255)
+                               : entry.kind == event_kind::blocked ? IM_COL32(248, 204, 130, 255)
+                               : entry.kind == event_kind::hit     ? IM_COL32(214, 210, 255, 255)
+                                                                   : IM_COL32(236, 237, 244, 255);
+        // A soft edge instead of an outline.
+        for (int layer = 3; layer > 0; --layer)
+        {
+            const auto spread = static_cast<float>(layer) * std::max(1.0f, metric);
+            draw->AddRectFilled(minimum - ImVec2{spread, spread}, maximum + ImVec2{spread, spread},
+                                with_alpha(IM_COL32(8, 8, 12, 26), alpha), rounding + spread);
+        }
+        draw->AddRectFilled(minimum, maximum, with_alpha(body, alpha), rounding);
+
+        ImVec2 pen{minimum.x + pad, minimum.y + std::round((height - text_size) * 0.5f)};
+        each_part(entry.text,
+                  [&](const std::string_view part, ImFont* font, const bool marked, const float part_width)
+                  {
+                      draw->AddText(font, text_size, pen, with_alpha(marked ? highlight : sentence, alpha), part.data(),
+                                    part.data() + part.size());
+                      pen.x += part_width;
+                  });
+        // A message that is on its way out gives up its room, so the ones below glide up instead of jumping.
+        y += (height + gap) * leaving;
     }
 }
-
 
 // A system message plate in the top-left corner: always the same place and look, not configurable. It reports
 // what the player needs to know right now (map geometry missing, compatibility mode, keyboard hook, previous
@@ -1110,6 +1372,8 @@ void panels::draw_system_notices(const bool interactive)
             to_close = &item;
         y = maximum.y + gap;
     }
+    m_state->begin_panel_frame();
+    m_state->notice_bounds = {{x, 18.0f * metric}, {x + width, y - gap}, true};
     if (to_close)
         closed.close(*to_close);
 }
@@ -1385,6 +1649,7 @@ void panels::draw_bomb_info(bool interactive)
         capture_screen_layout(layout, position, panel_size, display, dpi_scale, position_scale);
     const ImVec2 maximum{position.x + panel_size.x, position.y + panel_size.y};
     auto* draw = ImGui::GetForegroundDrawList();
+    hud.bomb_bounds = {position, maximum, true};
     draw_readability_surface(draw, position, maximum, metric, header_height);
     draw->PushClipRect(position, maximum, true);
     draw_readability_text(draw, title_font.font, title_font.size,

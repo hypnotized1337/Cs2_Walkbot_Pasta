@@ -8,15 +8,8 @@
 
 namespace platform::windows
 {
-// The player's own left button while input_gateway watches it: 0 up, 1 down, -1 not watched. Auto Pistol clicks that same
-// button, so the polled key state then shows its clicks instead of what the player holds.
-inline std::atomic<int> g_watched_primary{-1};
-
 [[nodiscard]] inline bool physical_button_down(const int key) noexcept
 {
-    if (key == VK_LBUTTON)
-        if (const auto watched = g_watched_primary.load(std::memory_order_acquire); watched >= 0)
-            return watched == 1;
     return (::GetAsyncKeyState(key) & 0x8000) != 0;
 }
 

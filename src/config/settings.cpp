@@ -77,6 +77,7 @@ static void to_json(json& j, const combat_profile::global_settings& g)
              {"aimbot_min_damage_override_key", g.aimbot_min_damage_override_key},
              {"aimbot_lethal_only", g.aimbot_lethal_only},
              {"aimbot_hitbox_parts", g.aimbot_hitbox_parts},
+             {"aimbot_target_choice", g.aimbot_target_choice},
              {"aimbot_multipoint", g.aimbot_multipoint},
              {"aimbot_visible_only", g.aimbot_visible_only},
              {"aimbot_draw_fov", g.aimbot_draw_fov},
@@ -142,6 +143,8 @@ static void from_json(const json& j, combat_profile::global_settings& g)
     read_field(j, "aimbot_lethal_only", g.aimbot_lethal_only);
     read_field(j, "aimbot_hitbox_parts", g.aimbot_hitbox_parts);
     g.aimbot_hitbox_parts &= combat_profile::aim_part::all;
+    read_field(j, "aimbot_target_choice", g.aimbot_target_choice);
+    g.aimbot_target_choice = std::clamp(g.aimbot_target_choice, 0, combat_profile::target_choice::count - 1);
     read_field(j, "aimbot_multipoint", g.aimbot_multipoint);
     read_field(j, "aimbot_visible_only", g.aimbot_visible_only);
     read_field(j, "aimbot_draw_fov", g.aimbot_draw_fov);
@@ -243,6 +246,7 @@ static void to_json(json& j, const combat_profile::group_overrides& o)
              {"aimbot_min_damage", o.aimbot_min_damage},
              {"aimbot_lethal_only", o.aimbot_lethal_only},
              {"aimbot_hitbox_parts", o.aimbot_hitbox_parts},
+             {"aimbot_target_choice", o.aimbot_target_choice},
              {"aimbot_multipoint", o.aimbot_multipoint},
              {"aimbot_visible_only", o.aimbot_visible_only},
              {"aimbot_predictive", o.aimbot_predictive},
@@ -283,6 +287,8 @@ static void from_json(const json& j, combat_profile::group_overrides& o)
     read_field(j, "aimbot_lethal_only", o.aimbot_lethal_only);
     read_field(j, "aimbot_hitbox_parts", o.aimbot_hitbox_parts);
     o.aimbot_hitbox_parts &= combat_profile::aim_part::all;
+    read_field(j, "aimbot_target_choice", o.aimbot_target_choice);
+    o.aimbot_target_choice = std::clamp(o.aimbot_target_choice, 0, combat_profile::target_choice::count - 1);
     read_field(j, "aimbot_multipoint", o.aimbot_multipoint);
     read_field(j, "aimbot_visible_only", o.aimbot_visible_only);
     read_field(j, "aimbot_predictive", o.aimbot_predictive);
@@ -1735,7 +1741,8 @@ static void from_json(const json& j, general_profile::screen_layout& l)
 static void to_json(json& j, const general_profile::watermark& w)
 {
     j = json{{"enabled", w.enabled},     {"vertical", w.vertical}, {"show_ping", w.show_ping},
-             {"show_loss", w.show_loss}, {"show_cpu", w.show_cpu}, {"show_fps", w.show_fps}};
+             {"show_loss", w.show_loss}, {"show_cpu", w.show_cpu}, {"show_fps", w.show_fps},
+             {"show_profile", w.show_profile}};
     if (w.layout.version >= 1)
         j["layout"] = w.layout;
     else
@@ -1761,6 +1768,7 @@ static void from_json(const json& j, general_profile::watermark& w)
     read_field(j, "show_loss", w.show_loss);
     read_field(j, "show_cpu", w.show_cpu);
     read_field(j, "show_fps", w.show_fps);
+    read_field(j, "show_profile", w.show_profile);
 }
 
 static void to_json(json& j, const general_profile::spectator_list& s)
@@ -1791,7 +1799,7 @@ static void from_json(const json& j, general_profile::spectator_list& s)
 
 static void to_json(json& j, const general_profile::event_log& e)
 {
-    j = json{{"enabled", e.enabled},         {"layout", e.layout},           {"duration", e.duration},
+    j = json{{"enabled", e.enabled},         {"position", e.position},       {"duration", e.duration},
              {"max_entries", e.max_entries}, {"show_shots", e.show_shots},   {"show_hits", e.show_hits},
              {"show_kills", e.show_kills},   {"show_misses", e.show_misses}, {"show_blocked", e.show_blocked},
              {"show_info", e.show_info}};
@@ -1800,7 +1808,7 @@ static void to_json(json& j, const general_profile::event_log& e)
 static void from_json(const json& j, general_profile::event_log& e)
 {
     read_field(j, "enabled", e.enabled);
-    read_field(j, "layout", e.layout);
+    read_field(j, "position", e.position);
     read_field(j, "duration", e.duration);
     read_field(j, "max_entries", e.max_entries);
     read_field(j, "show_shots", e.show_shots);
@@ -1811,6 +1819,7 @@ static void from_json(const json& j, general_profile::event_log& e)
     read_field(j, "show_info", e.show_info);
     e.duration = std::isfinite(e.duration) ? std::clamp(e.duration, 0.5f, 20.0f) : 5.0f;
     e.max_entries = std::clamp(e.max_entries, 1, 5);
+    e.position = std::clamp(e.position, 0, 1);
 }
 
 static void to_json(json& j, const general_profile::keybind_list& k)
@@ -1942,11 +1951,14 @@ static void to_json(json& j, const general_profile::walk_bot& w)
              {"hunt", w.hunt},
              {"show_recordings", w.show_recordings},
              {"aim", w.aim},
+             {"target_choice", w.target_choice},
              {"aim_speed", w.aim_speed},
              {"aim_hitboxes", w.aim_hitboxes},
              {"aim_multipoint", w.aim_multipoint},
              {"aim_multipoint_config", w.aim_multipoint_config},
              {"aim_body_lethal", w.aim_body_lethal},
+             {"aim_prefer_body", w.aim_prefer_body},
+             {"aim_avoid_one_tap", w.aim_avoid_one_tap},
              {"aim_smoothing", w.aim_smoothing},
              {"aim_jitter", w.aim_jitter},
              {"aim_reaction_ms", w.aim_reaction_ms},
@@ -1967,17 +1979,20 @@ static void to_json(json& j, const general_profile::walk_bot& w)
              {"auto_knife_afk_only", w.auto_knife_afk_only},
              {"auto_knife_respawn_grace_ms", w.auto_knife_respawn_grace_ms},
              {"auto_knife_debug", w.auto_knife_debug},
-             {"rear_defense", w.rear_defense},
-             {"rear_defense_distance", w.rear_defense_distance},
-             {"rear_defense_fov", w.rear_defense_fov},
-             {"rear_defense_hitboxes", w.rear_defense_hitboxes},
-             {"rear_defense_smoothing", w.rear_defense_smoothing},
-             {"rear_defense_weapon", w.rear_defense_weapon},
              {"react_to_hits", w.react_to_hits},
              {"lost_enemy", w.lost_enemy},
              {"lost_ms", w.lost_ms},
              {"react_to_flashes", w.react_to_flashes},
              {"look", w.look},
+             {"avoid_fire", w.avoid_fire},
+             {"relaxed_walk", w.relaxed_walk},
+             {"soft_spray", w.soft_spray},
+             {"relaxed_walk_amount", w.relaxed_walk_amount},
+             {"relaxed_walk_fight_ms", w.relaxed_walk_fight_ms},
+             {"relaxed_walk_stop_ms", w.relaxed_walk_stop_ms},
+             {"soft_spray_amount", w.soft_spray_amount},
+             {"soft_spray_burst", w.soft_spray_burst},
+             {"soft_spray_rest_ms", w.soft_spray_rest_ms},
              {"breakables", w.breakables},
              {"record_key", w.record_key},
              {"auto_buy", w.auto_buy},
@@ -2022,6 +2037,8 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     read_field(j, "hunt", w.hunt);
     read_field(j, "show_recordings", w.show_recordings);
     read_field(j, "aim", w.aim);
+    read_field(j, "target_choice", w.target_choice);
+    w.target_choice = std::clamp(w.target_choice, 0, combat_profile::target_choice::count - 1);
     read_field(j, "aim_speed", w.aim_speed);
     w.aim_speed = std::isfinite(w.aim_speed) ? std::clamp(w.aim_speed, 0.4f, 2.5f) : 1.0f;
     read_field(j, "aim_hitboxes", w.aim_hitboxes);
@@ -2034,6 +2051,8 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     clamp_aim_scale(w.aim_multipoint_config.body_scale);
     clamp_aim_scale(w.aim_multipoint_config.limb_scale);
     read_field(j, "aim_body_lethal", w.aim_body_lethal);
+    read_field(j, "aim_prefer_body", w.aim_prefer_body);
+    read_field(j, "aim_avoid_one_tap", w.aim_avoid_one_tap);
     read_field(j, "aim_smoothing", w.aim_smoothing);
     w.aim_smoothing = std::clamp(w.aim_smoothing, 0, 100);
     read_field(j, "aim_jitter", w.aim_jitter);
@@ -2068,23 +2087,26 @@ static void from_json(const json& j, general_profile::walk_bot& w)
     read_field(j, "auto_knife_respawn_grace_ms", w.auto_knife_respawn_grace_ms);
     w.auto_knife_respawn_grace_ms = std::clamp(w.auto_knife_respawn_grace_ms, 0, 5000);
     read_field(j, "auto_knife_debug", w.auto_knife_debug);
-    read_field(j, "rear_defense", w.rear_defense);
-    read_field(j, "rear_defense_distance", w.rear_defense_distance);
-    w.rear_defense_distance =
-        std::isfinite(w.rear_defense_distance) ? std::clamp(w.rear_defense_distance, 100.0f, 1500.0f) : 600.0f;
-    read_field(j, "rear_defense_fov", w.rear_defense_fov);
-    w.rear_defense_fov = std::isfinite(w.rear_defense_fov) ? std::clamp(w.rear_defense_fov, 40.0f, 180.0f) : 120.0f;
-    read_field(j, "rear_defense_hitboxes", w.rear_defense_hitboxes);
-    w.rear_defense_hitboxes &= config::combat_profile::aim_part::all;
-    read_field(j, "rear_defense_smoothing", w.rear_defense_smoothing);
-    w.rear_defense_smoothing = std::clamp(w.rear_defense_smoothing, 0, 100);
-    read_field(j, "rear_defense_weapon", w.rear_defense_weapon);
-    w.rear_defense_weapon = std::clamp(w.rear_defense_weapon, 0, 1);
     read_field(j, "react_to_hits", w.react_to_hits);
     read_field(j, "lost_enemy", w.lost_enemy);
     read_field(j, "lost_ms", w.lost_ms);
     w.lost_ms = std::clamp(w.lost_ms, 500, 5000);
     read_field(j, "react_to_flashes", w.react_to_flashes);
+    read_field(j, "avoid_fire", w.avoid_fire);
+    read_field(j, "relaxed_walk", w.relaxed_walk);
+    read_field(j, "soft_spray", w.soft_spray);
+    read_field(j, "relaxed_walk_amount", w.relaxed_walk_amount);
+    w.relaxed_walk_amount = std::clamp(w.relaxed_walk_amount, 0, 100);
+    read_field(j, "relaxed_walk_fight_ms", w.relaxed_walk_fight_ms);
+    w.relaxed_walk_fight_ms = std::clamp(w.relaxed_walk_fight_ms, 0, 2000);
+    read_field(j, "relaxed_walk_stop_ms", w.relaxed_walk_stop_ms);
+    w.relaxed_walk_stop_ms = std::clamp(w.relaxed_walk_stop_ms, 0, 3000);
+    read_field(j, "soft_spray_amount", w.soft_spray_amount);
+    w.soft_spray_amount = std::clamp(w.soft_spray_amount, 0, 100);
+    read_field(j, "soft_spray_burst", w.soft_spray_burst);
+    w.soft_spray_burst = std::clamp(w.soft_spray_burst, 0, 30);
+    read_field(j, "soft_spray_rest_ms", w.soft_spray_rest_ms);
+    w.soft_spray_rest_ms = std::clamp(w.soft_spray_rest_ms, 0, 1000);
     read_field(j, "breakables", w.breakables);
     read_field(j, "record_key", w.record_key);
     read_field(j, "auto_buy", w.auto_buy);
@@ -2225,7 +2247,6 @@ static void to_json(json& j, const general_profile& m)
              {"overlay_opacity", m.overlay_opacity},
              {"auto_accept", m.auto_accept},
              {"auto_crouch", m.auto_crouch},
-             {"auto_pistol", m.auto_pistol},
              {"m_auto_bonus", m.m_auto_bonus},
              {"obs_bypass", m.obs_bypass},
              {"limit_fps", m.limit_fps},
@@ -2262,7 +2283,6 @@ static void from_json(const json& j, general_profile& m)
     m.overlay_opacity = std::isfinite(m.overlay_opacity) ? std::clamp(m.overlay_opacity, 0.25f, 1.0f) : 0.86f;
     read_field(j, "auto_accept", m.auto_accept);
     read_field(j, "auto_crouch", m.auto_crouch);
-    read_field(j, "auto_pistol", m.auto_pistol);
     read_field(j, "m_auto_bonus", m.m_auto_bonus);
     read_field(j, "obs_bypass", m.obs_bypass);
     read_field(j, "limit_fps", m.limit_fps);
@@ -2297,6 +2317,7 @@ combat_profile::resolved_config combat_profile::get(std::uint32_t weapon_type) c
     cfg.aimbot.lethal_only = ov.use_global ? gl.aimbot_lethal_only : ov.aimbot_lethal_only;
     cfg.aimbot.hitbox_parts = ov.use_global ? gl.aimbot_hitbox_parts : ov.aimbot_hitbox_parts;
     cfg.aimbot.hitbox_parts &= aim_part::all;
+    cfg.aimbot.target_choice = ov.use_global ? gl.aimbot_target_choice : ov.aimbot_target_choice;
     cfg.aimbot.multipoint = ov.use_global ? gl.aimbot_multipoint : ov.aimbot_multipoint;
     cfg.aimbot.visible_only = ov.use_global ? gl.aimbot_visible_only : ov.aimbot_visible_only;
     cfg.aimbot.draw_fov = gl.aimbot_draw_fov;

@@ -18,8 +18,8 @@ using namespace ui::menu::detail;
 namespace
 {
 // Every tooltip the Walk Bot page shows, in one table. `panel` is the settings popup a row sits in ("" for a card
-// row); it is needed because a label alone is ambiguous — "Distance" is a rear-defense radius on one card and a knife
-// reach on another. Keep this table and docs/ui_remake/walkbot_tooltips.md in step: they are the same list.
+// row); it is needed because a label alone is ambiguous — "Distance" is a knife reach in one popup and could
+// be anything in the next. Keep this table and docs/ui_remake/walkbot_tooltips.md in step: they are the same list.
 constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"", "Enable Walk Bot",
      "Turns the bot on. Off, it sends no input and the automation card below is disabled; its saved switches come back "
@@ -27,6 +27,14 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"", "Preset",
      "How the bot fights. Legit is calm, Medium is balanced, Rage is as fast as it gets. Changing one of those settings "
      "yourself shows Custom."},
+    {"", "Relaxed Walking",
+     "Walks without hurry: slower looks around, steadier steps and a short pause now and then."},
+    {"Relaxed Walking", "Smoothness",
+     "How slowly it looks around on the way, and how long it stays on a corner."},
+    {"Relaxed Walking", "Pause After Fights (ms)",
+     "About how long it stands once a fight is over. 0 walks on at once."},
+    {"Relaxed Walking", "Pause At Stops (ms)",
+     "About how long it stands and looks around where a route ends. 0 walks on at once. Not while hunting an enemy."},
     {"", "Routes", "Where the route comes from: random nav-mesh points, or the routes you recorded on this map and side."},
     {"", "Behaviour",
      "How it moves and what it does on the way: hunting a seen enemy, turning the view, and breaking what is in the way."},
@@ -36,14 +44,27 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"Behaviour", "Break Obstacles",
      "Attacks vents, boards and glass that block the way. Doors are opened whether this is on or off."},
 
+    {"Behaviour", "Avoid Fire",
+     "Walks round burning floor, or waits until it is out when there is no way round. Caught in a fire, it steps out of "
+     "it, also during a fight."},
+
     {"", "Own Aim",
-     "The bot's own hand: a quick smooth turn onto the chosen hitboxes, then tracking. Its trigger is Autofire below."},
-    {"Own Aim", "Hand Speed", "How fast the hand turns: 1 is a quick player, 2 a very fast one."},
-    {"Own Aim", "Smoothing", "Extra ease on the fight hand on top of its speed: 0 is mechanical, 100 is calm."},
+     "The bot's own hand: a quick smooth turn onto the chosen hitboxes, then tracking. Its trigger is Autofire below. "
+     "The Aimbot tab pauses while the bot plays with this on."},
+    {"", "Fight First",
+     "Which enemy in sight it fights first: the one nearest the crosshair, with the least health, looking at you, or "
+     "closest to you. It stays on the enemy it is fighting unless another is clearly a better choice."},
+    {"Own Aim", "Hand Speed", "How fast it turns to an enemy and follows it: 1 is a quick player, 2 a very fast one."},
+    {"Own Aim", "Smoothing", "How soft the view moves in a fight: 0 is mechanical, 100 is calm but trails fast enemies."},
     {"Own Aim", "Jitter", "Micro movement added to the hand while it tracks, in degrees."},
     {"Own Aim", "Reaction Time (ms)", "How long a newly seen enemy has to stay in sight before the fight starts."},
     {"Own Aim", "Body If Lethal", "Takes a chest shot instead of the head when the chest shot would already kill."},
-    {"Own Aim", "Hitboxes", "The hitboxes this hand may aim at: head, body, arms and legs, in any combination."},
+    {"Own Aim", "Prefer Body Aim",
+     "The body before the head. The head is taken only when nothing else of the enemy is in sight."},
+    {"Own Aim", "Avoid One Taps",
+     "Leaves the head alone until the enemy is down to half its health. An enemy that shows only its head is not fought "
+     "until then."},
+    {"Own Aim", "Hitboxes", "What it may aim at and shoot. The highest one in sight is taken, unless Prefer Body Aim is on."},
     {"Own Aim", "Multi-Point",
      "Aims at several points per hitbox — the centre plus capsule ends and lateral points — instead of one centre."},
     {"Multi-Point", "Performance",
@@ -54,6 +75,15 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"Multi-Point", "Head Scale", "How far out from the head centre its points spread."},
     {"Multi-Point", "Body Scale", "How far out from the chest centre its points spread."},
     {"Multi-Point", "Limbs Scale", "How far out from the limb centres their points spread."},
+
+    {"Spray Mode", "Soft Spray",
+     "Softer recoil control, a slightly later release of the trigger and a rest between bursts."},
+    {"Soft Spray", "Smoothness",
+     "How soft the recoil control is and how late the trigger is released. Higher spreads the bullets more."},
+    {"Soft Spray", "Burst Length",
+     "About how many shots it fires before it rests. 0 keeps firing until the enemy is gone."},
+    {"Soft Spray", "Rest Between Bursts (ms)",
+     "About how long the trigger rests before the next burst."},
 
     {"", "Target Prediction",
      "Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it."},
@@ -69,14 +99,9 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
      "The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair."},
     {"Spray Mode", "Start Error", "Aim error in degrees the lock must come inside before the spray may start."},
     {"Spray Mode", "Keep Error", "Aim error the lock may drift to while spraying; past it the spray releases."},
-    {"Spray Mode", "Spray Log (CSV)", "Writes one CSV row per spray tick to Documents\\PASTA\\logs. A debug aid."},
+    {"Spray Mode", "Spray Log (CSV)", "Writes one CSV row per spray tick to Documents\\PASTA\\logs and keeps the newest 50 files. A "
+     "debug aid."},
 
-    {"", "Rear Defense", "Turns at once onto an enemy in the cone behind you, with its own aim settings and weapon."},
-    {"Rear Defense", "Distance", "How far behind you the cone reaches, in game units."},
-    {"Rear Defense", "Rear FOV", "Full width of the cone, centred on the back of the view."},
-    {"Rear Defense", "Smoothing", "How the rear hand turns: 0 snaps, 100 turns like the normal fight hand."},
-    {"Rear Defense", "Hitboxes", "The hitboxes the rear hand may aim at."},
-    {"Rear Defense", "Weapon", "What it engages with: the firearm in hand or the knife slot."},
     {"", "React To Hits",
      "When a hit lands from an enemy out of view, turns quickly toward the likely shooter — the nearest enemy that can "
      "see you — and fights once it is in view."},
@@ -100,17 +125,19 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"Recorded Routes", "Folder", "Opens the folder the recorded routes are stored in."},
 
     {"", "Auto Crouch",
-     "Holds the game's duck bind while the aimbot is on a living target; lifts it when that target dies or breaks the "
-     "sight line."},
+     "Crouches while the bot, the aimbot or the triggerbot is on a living enemy; stands up when that enemy dies "
+     "or is out of sight."},
     {"", "Auto Scope",
-     "Scopes sniper rifles while the bot's own aim fights; after a kill it leaves the scope and draws the primary for "
-     "the next target."},
+     "Scopes sniper rifles while the bot's own aim fights. Stays scoped when the next enemy is already in sight, "
+     "else leaves the scope after the kill."},
     {"", "Auto Bonus Weapon",
-     "Taps the pickup key on a timer to grab bonus weapons. Pauses while Auto Knife, Auto Health Shot or Auto Weapon "
-     "Switch is acting, and won't re-pick an empty bonus weapon."},
+     "Taps the pickup key on a timer to grab bonus weapons. Only in deathmatch, and never in a fight. The "
+     "bonus weapon stays in hand until it is empty."},
     {"Auto Bonus Weapon", "Pickup Key", "The game bind that picks a weapon up."},
     {"Auto Bonus Weapon", "Interval", "How often the pickup key is tapped, in milliseconds."},
-    {"", "Auto Knife", "Finishes an enemy inside knife range with slot 3 and a secondary attack instead of the gun."},
+    {"", "Auto Knife",
+     "Finishes an enemy inside knife range with slot 3 and a secondary attack instead of the gun. Keeps the gun "
+     "while another moving enemy is in sight."},
     {"Auto Knife", "Distance", "The range in game units that counts as knife range."},
     {"Auto Knife", "Respawn Grace (ms)",
      "A respawned enemy cannot be knifed until this much time has passed since its spawn."},
@@ -118,8 +145,8 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
      "Only knives an enemy that is standing still, so the bot does not chase an active player."},
     {"Auto Knife", "Show Eligibility Debug", "Draws each enemy's knife anchor, spawn, moved flag and eligibility."},
     {"", "Auto Health Shot",
-     "Below the health threshold, after a pause in damage and with no enemy close, draws the health shot, injects and "
-     "draws a firearm again. Works without the Walk Bot."},
+     "Below the health threshold, after a pause in damage and with no enemy close, uses the health shot and draws "
+     "a gun again. Goes back to the gun if an enemy turns up first."},
     {"Auto Health Shot", "Health Below", "Uses the health shot below this health."},
     {"Auto Health Shot", "No Damage For", "Waits this long after the last damage before using the health shot."},
     {"Auto Health Shot", "No Enemy Within", "Never starts a use while a living enemy is this close. 0 turns the check off."},
@@ -134,10 +161,8 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"Auto Weapon Switch", "Pistol Slot", "The key that selects the pistol, sent to the game."},
     {"Auto Weapon Switch", "Debug Log", "Writes the Auto Weapon Switch decisions to the log."},
     {"", "Auto Reload",
-     "Reloads under half a magazine, but only when no enemy can get a line of fire during the reload."},
-
-    {"", "Auto Pistol",
-     "Autofire shoots semi-automatic pistols as fast as they stay accurate. The same switch as on the Automation page."},
+     "Reloads under half a magazine, but only when no enemy can get a line of fire during the reload. An empty "
+     "gun is reloaded at once."},
 
     {"", "Auto Buy", "Buy-menu codes bought on spawn: each item has a code, a side and a money condition."},
     {"Auto Buy", "Preset", "The preset being edited: the default one, or one per game mode."},
@@ -152,14 +177,18 @@ constexpr ui::menu::tips::row_tip k_walk_tips[]{
     {"Auto Buy", "Add Item", "Adds an empty item to the preset, up to ten."},
 };
 
-// The one sentence a locked automation row can give.
-constexpr auto k_automation_locked_tip = "Enable Walkbot to use these features";
+using ui::menu::tips::k_automation_locked_tip;
 
 [[nodiscard]] const char* walk_tip_text_for(std::span<const std::string_view> panels, const char* label)
 {
     return ui::menu::tips::find(k_walk_tips, panels, label);
 }
 } // namespace
+
+std::span<const ui::menu::tips::row_tip> menu::tips::walk_bot_tips()
+{
+    return k_walk_tips;
+}
 
 void menu_t::draw_walk_bot()
 {
@@ -187,7 +216,7 @@ void menu_t::draw_walk_bot()
     // The page's rows get a long-hover tooltip each; the table above holds their text.
     const row_tip_scope row_tips{walk_tip_text_for};
 
-    card_in_column("walk_bot", "WALK BOT", 4, 0,
+    card_in_column("walk_bot", "WALK BOT", 5, 0,
                    [&]
                    {
                        toggle_row("Enable Walk Bot", walk.enabled);
@@ -200,12 +229,20 @@ void menu_t::draw_walk_bot()
                        static constexpr const char* sources[]{"Random Points", "Recorded Routes"};
                        select_row("Routes", walk.mode, sources);
                        walk.mode = std::clamp(walk.mode, 0, config::general_profile::walk_bot::mode_count - 1);
-                       settings_popup_row("Behaviour", 3,
+                       toggle_popup_row("Relaxed Walking", walk.relaxed_walk, 3,
+                                        [&]
+                                        {
+                                            slider_row("Smoothness", walk.relaxed_walk_amount, 0, 100, "%");
+                                            slider_row("Pause After Fights (ms)", walk.relaxed_walk_fight_ms, 0, 2000);
+                                            slider_row("Pause At Stops (ms)", walk.relaxed_walk_stop_ms, 0, 3000);
+                                        });
+                       settings_popup_row("Behaviour", 4,
                                           [&]
                                           {
                                               toggle_row("Hunt Enemies", walk.hunt);
                                               toggle_row("Turn Camera", walk.look);
                                               toggle_row("Break Obstacles", walk.breakables);
+                                              toggle_row("Avoid Fire", walk.avoid_fire);
                                           });
                    });
     // Spray lives with the walk bot's other combat switches: one toggle here, no burst tuning to configure.
@@ -213,18 +250,36 @@ void menu_t::draw_walk_bot()
     card_in_column("walk_combat", "COMBAT", combat_rows, 0,
                    [&]
                    {
-                       toggle_popup_row("Own Aim", walk.aim, 7,
+                       toggle_popup_row("Own Aim", walk.aim, 9,
                                         [&]
                                         {
                                             slider_row("Hand Speed", walk.aim_speed, 0.4f, 2.5f, "x", 0.1f);
                                             slider_row("Smoothing", walk.aim_smoothing, 0, 100, "%");
                                             slider_row("Jitter", walk.aim_jitter, 0.0f, 1.5f, "°", 0.05f);
                                             slider_row("Reaction Time (ms)", walk.aim_reaction_ms, 0, 500);
+                                            using part = config::combat_profile::aim_part;
                                             toggle_row("Body If Lethal", walk.aim_body_lethal);
+                                            {
+                                                const locked_rows_scope rows{(walk.aim_hitboxes & part::body) == 0,
+                                                                             walk_tip_text_for,
+                                                                             "Needs Body in Hitboxes below."};
+                                                toggle_row("Prefer Body Aim", walk.aim_prefer_body);
+                                            }
+                                            {
+                                                const locked_rows_scope rows{(walk.aim_hitboxes & ~part::head) == 0,
+                                                                             walk_tip_text_for,
+                                                                             "Needs more than Head in Hitboxes below."};
+                                                toggle_row("Avoid One Taps", walk.aim_avoid_one_tap);
+                                            }
                                             aim_parts_row(walk.aim_hitboxes);
                                             ui::menu::combat::multipoint_row(walk.aim_multipoint,
                                                                              walk.aim_multipoint_config);
                                         });
+                       {
+                           const locked_rows_scope rows{!walk.aim, walk_tip_text_for,
+                                                        "Needs Own Aim. Turn it on above to use this."};
+                           ui::menu::combat::fight_first_row(walk.target_choice);
+                       }
                        toggle_popup_row("Target Prediction", walk.aim_prediction, 2,
                                         [&]
                                         {
@@ -247,7 +302,7 @@ void menu_t::draw_walk_bot()
                            if (!walk.autofire)
                                ImGui::BeginDisabled();
                            toggle_popup_row(
-                               "Spray Mode", walk.autofire_spray, 4,
+                               "Spray Mode", walk.autofire_spray, 5,
                                [&]
                                {
                                    slider_row("Settle Before First Shot (ms)", walk.spray_settle_ms, 0, 500);
@@ -256,28 +311,25 @@ void menu_t::draw_walk_bot()
                                    // Keep under start would release every spray on the tick after its own gate.
                                    if (walk.spray_keep_error < walk.spray_start_error)
                                        walk.spray_keep_error = walk.spray_start_error;
+                                   toggle_popup_row("Soft Spray", walk.soft_spray, 3,
+                                                    [&]
+                                                    {
+                                                        slider_row("Smoothness", walk.soft_spray_amount, 0, 100, "%");
+                                                        slider_row("Burst Length", walk.soft_spray_burst, 0, 30);
+                                                        slider_row("Rest Between Bursts (ms)", walk.soft_spray_rest_ms, 0,
+                                                                   1000);
+                                                    });
                                    toggle_row("Spray Log (CSV)", walk.spray_log);
                                });
                            if (!walk.autofire)
                                ImGui::EndDisabled();
                        }
-                       toggle_popup_row(
-                           "Rear Defense", walk.rear_defense, 5,
-                           [&]
-                           {
-                               slider_row("Distance", walk.rear_defense_distance, 100.0f, 1500.0f, " u", 25.0f);
-                               slider_row("Rear FOV", walk.rear_defense_fov, 40.0f, 180.0f, "°", 5.0f);
-                               slider_row("Smoothing", walk.rear_defense_smoothing, 0, 100, "%");
-                               aim_parts_row(walk.rear_defense_hitboxes);
-                               static constexpr const char* weapons[]{"Primary", "Knife"};
-                               select_row("Weapon", walk.rear_defense_weapon, weapons);
-                           });
-                       toggle_row("React To Hits", walk.react_to_hits);
                        toggle_popup_row("Remember Hidden Enemies", walk.lost_enemy, 1,
                                         [&]
                                         {
                                             slider_row("Remember For (ms)", walk.lost_ms, 500, 5000);
                                         });
+                       toggle_row("React To Hits", walk.react_to_hits);
                        toggle_row("React To Flashes", walk.react_to_flashes);
                    });
     // Recording: press the key, walk the route yourself (jumps and crouches are kept), press it again. Routes are
@@ -313,7 +365,7 @@ void menu_t::draw_walk_bot()
     // These controls used to live on Automations. They stay available only while the Walk Bot itself is enabled; the
     // stored values are left untouched, so turning the Walk Bot back on restores the previous switches.
     card_in_column(
-        "walk_automation", "WALK BOT AUTOMATION", 9, 1,
+        "walk_automation", "WALK BOT AUTOMATION", 8, 1,
         [&]
         {
             const auto automation_locked = !walk.enabled;
@@ -372,7 +424,6 @@ void menu_t::draw_walk_bot()
                                                                 "Bind both slots to keyboard keys"));
                                  });
                 toggle_row("Auto Reload", walk.auto_reload);
-                toggle_row("Auto Pistol", p.auto_pistol);
                 toggle_popup_row(
                     "Auto Buy", walk.auto_buy, buy_rows,
                     [&]

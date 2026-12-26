@@ -343,6 +343,9 @@ void auto_health_shot_t::tick()
             blocked = block::health_ok;
         else if (now < m_retry_at)
             blocked = block::cooldown;
+        // Nothing to draw: the key would only claim the weapon slot for nothing, again and again.
+        else if (!syringe && !gun_record().may_have_health_shot())
+            blocked = block::no_syringe;
         else if (damage_window.count() > 0 && m_damage_at.time_since_epoch().count() != 0 &&
                  now < m_damage_at + damage_window)
         {
@@ -372,6 +375,24 @@ void auto_health_shot_t::tick()
             m_injection_until = {};
         }
     }
+
+    // An enemy turned up before the needle went in: the gun first, the health later. Once the attack is down the use is
+    // nearly over and the syringe would be drawn again anyway, so that one is finished.
+    if (m_phase == phase::drawing || (m_phase == phase::injecting && !m_attack.pressed))
+        if (const auto reason = combat_block(now); reason == block::aiming || reason == block::autofire)
+        {
+            if (!release_all())
+            {
+                sync_auto_bonus_priority();
+                publish_debug(reason);
+                return;
+            }
+            m_phase = phase::restoring;
+            m_attempts = 0;
+            m_inject_at = {};
+            m_next_action = now;
+            blocked = reason;
+        }
 
     switch (m_phase)
     {
@@ -601,7 +622,7 @@ void auto_health_shot_t::on_render(render::draw::draw_list& draw_list)
             status = std::format("cooldown {:.1f}s", static_cast<float>(next_ms) / 1000.0f);
             break;
         case block::no_syringe:
-            status = "bind did not draw the syringe";
+            status = "no health shot, or the bind did not draw it";
             break;
         case block::no_firearm:
             status = "no firearm after the use";

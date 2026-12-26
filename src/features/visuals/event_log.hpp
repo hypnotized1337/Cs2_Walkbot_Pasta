@@ -43,6 +43,21 @@ struct event_log_entry
     bool seed{};
 };
 
+// Switches highlighting on and off inside a message: names, places and numbers stand out from the sentence.
+inline constexpr char k_event_mark = '\x02';
+
+struct hit_report
+{
+    std::string name{};
+    int hitgroup{-1};      // where the bullet landed, -1 or generic when it is not known
+    const char* utility{}; // the grenade that did it, null for a gun or knife
+    int damage{};
+    int health_left{};
+};
+
+// The sentence for a hit in the chosen language, with k_event_mark around the parts to highlight.
+[[nodiscard]] std::string describe_hit(const hit_report& hit);
+
 class event_log_t
 {
 public:
@@ -51,7 +66,7 @@ public:
                         event_category category = event_category::blocked);
     std::uint64_t begin_trigger_shot(std::string source, bool seed);
     void mark_latest_trigger_consumed();
-    [[nodiscard]] bool resolve_latest_trigger_shot(int damage, bool killed);
+    [[nodiscard]] bool resolve_latest_trigger_shot(const std::string& text, bool killed);
     [[nodiscard]] std::vector<event_log_entry> snapshot(float lifetime_seconds, int maximum);
 
 private:

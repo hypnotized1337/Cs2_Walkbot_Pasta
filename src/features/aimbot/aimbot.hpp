@@ -4,7 +4,6 @@
 #include <simulation/seed_reaction.hpp>
 #include <simulation/seed_timing.hpp>
 #include <config/settings.hpp>
-#include <features/aimbot/pistol_cadence.hpp>
 #include <features/aimbot/command_ring.hpp>
 #include <features/aimbot/spray_gate.hpp>
 #include <features/aimbot/trigger_debug.hpp>
@@ -39,6 +38,11 @@ namespace features::aimbot
 {
 // The walk bot's autofire: while set, the trigger bot runs (with its own settings) as if enabled and held.
 inline std::atomic<bool> g_walk_autofire{false};
+// The walk bot is playing with Own Aim: the Aimbot tab stands down. Its own hand pulled the same view to its own hitboxes
+// at its own speed, so none of Own Aim's settings showed.
+inline std::atomic<bool> g_walk_owns_aim{false};
+// The enemy the walk bot's own aim is on. Only meaningful while g_walk_autofire_parts is not 0; stored before it.
+inline std::atomic<std::uintptr_t> g_walk_fight_enemy{0};
 // While the walk bot is fighting, the aim part it currently targets (a config::combat_profile::aim_part bit). The
 // autofire fires on that part instead of the triggerbot's own selection so its shots follow the walk bot's aim. 0
 // keeps the triggerbot's own selection.
@@ -225,8 +229,6 @@ private:
 
     // Steps of tick(), in the order it runs them.
     void update_revolver_pre_cock(const ballistics_t::context& ctx, const config::combat_profile::triggerbot& cfg);
-    void press_auto_pistol(const ballistics_t::context& ctx, std::chrono::steady_clock::time_point now);
-    [[nodiscard]] static float crosshair_enemy_distance();
     void release_finished_press(const ballistics_t::context& ctx, std::chrono::steady_clock::time_point now);
     // Autospray: holds attack while the walk bot's aim reports a target and the weapon can fire, releases on the
     // first tick either is gone. Returns true while the spray owns the attack button.
@@ -440,6 +442,9 @@ private:
     // The last time the held trigger was seen to shoot, or could not have.
     std::int32_t m_spray_shots{-1};
     std::chrono::steady_clock::time_point m_spray_shot_at{};
+    std::chrono::steady_clock::time_point m_spray_lift_at{}; // Soft Spray: the finger comes off the trigger then
+    int m_spray_burst{}; // Soft Spray: shots of this burst, 0 for no limit
+    int m_spray_fired{};
     std::chrono::steady_clock::time_point m_spray_press_after{}; // a press the game missed is sent again after this
     // Opt-in spray diagnostics. A row is captured at the start of the next combat tick, so it describes the tick
     // that just ran; the file is written when the spray releases.
@@ -557,20 +562,6 @@ private:
     bool m_seed_press_active{false};
     bool m_seed_held_secondary{false};
     bool m_seed_held_proxy{false};
-    // Auto Pistol. Its clicks share m_trigger_held with the trigger, so the two never click over each other;
-    // m_pistol_weapon is the gun the held click is for (0: the held press is not Auto Pistol's).
-    pistol_cadence m_pistol_cadence{};
-    std::uintptr_t m_pistol_weapon{};
-    bool m_pistol_held{false};                                // the player's hold has been taken over
-    std::chrono::steady_clock::time_point m_pistol_ready_at{}; // last time the pistol could not fire
-    std::chrono::steady_clock::time_point m_pistol_hold_until{}; // keep a click down for one frame
-    int m_pistol_shots{-1};                                   // last shot counter seen for this pistol
-    std::uintptr_t m_pistol_tracked_weapon{};                 // weapon the player cadence belongs to
-    // The walk bot's autofire: whether the planned shot is a rapid one, and when the last rapid one went out.
-    bool m_pistol_rapid{false};
-    std::chrono::steady_clock::time_point m_pistol_rapid_at{};
-    pistol_cadence m_rapid_pistol_cadence{};
-    std::uintptr_t m_rapid_pistol_weapon{};
     bool m_revolver_pre_cock_down{false};
     bool m_revolver_committed{false};
     std::uintptr_t m_revolver_weapon{};

@@ -10,8 +10,8 @@ namespace diagnostics
 {
 namespace
 {
-constexpr std::size_t per_file_limit = 128 * 1024;
-constexpr std::size_t total_limit = 1024 * 1024;
+constexpr std::size_t per_file_limit = 512 * 1024; // a whole journal file, or the report would have gaps
+constexpr std::size_t total_limit = 2304 * 1024;
 
 std::filesystem::path known_folder(const KNOWNFOLDERID& id)
 {

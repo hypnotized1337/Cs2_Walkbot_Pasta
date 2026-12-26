@@ -4,6 +4,7 @@
 #include <ui/menu/menu.hpp>
 #include <ui/menu/internal.hpp>
 #include <ui/overlay/overlay.hpp>
+#include <ui/presentation.hpp>
 #include <ui/astral/icons.hpp>
 #include <config/settings.hpp>
 #include <ui/astral/draw.hpp>
@@ -24,7 +25,6 @@ constexpr float k_footer_height = 32.0f;
 // Menu chrome identity. The footer name is the Windows account name; the header reuses the product name so the two can
 // never drift apart.
 constexpr const char* k_menu_product_name = "PASTA";
-constexpr const char* k_menu_user_role = " / user";
 
 // Windows account names can be long; the footer also has to fit the hint and the search glyph.
 constexpr std::size_t k_menu_user_name_limit = 24;
@@ -60,11 +60,26 @@ constexpr std::size_t k_menu_user_name_limit = 24;
     return name.c_str();
 }
 
-// Footer strip geometry in logical design pixels. The avatar disc is sized against the bar height (14 of 26) and the
-// label gap matches the reference bar's avatar-to-name spacing.
-constexpr float k_footer_inset = 13.0f;
-constexpr float k_footer_avatar_radius = 7.0f;
-constexpr float k_footer_label_gap = 7.0f;
+// The first letter of the name, in upper case, for accounts without a picture.
+[[nodiscard]] std::string menu_user_initial(const char* name)
+{
+    std::array<wchar_t, 8> wide{};
+    const auto length = std::min<int>(static_cast<int>(std::strlen(name)), 4);
+    int bytes = 1;
+    while (bytes < length && (static_cast<unsigned char>(name[bytes]) & 0xC0) == 0x80)
+        ++bytes;
+    const auto count = ::MultiByteToWideChar(CP_UTF8, 0, name, bytes, wide.data(), static_cast<int>(wide.size()));
+    ::CharUpperBuffW(wide.data(), static_cast<DWORD>(std::max(count, 0)));
+    std::string result(8, '\0');
+    result.resize(static_cast<std::size_t>(std::max(
+        ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, result.data(), 8, nullptr, nullptr), 0)));
+    return result;
+}
+
+// Footer strip geometry in logical design pixels.
+constexpr float k_footer_inset = 12.0f;
+constexpr float k_footer_avatar_radius = 10.0f;
+constexpr float k_footer_label_gap = 8.0f;
 
 // Stars replace the old pasta field: the header reads as a strip of night sky, so the decoration is a slow drift of
 // four-point sparkles over the accent gradient, thinning out at both edges and twinkling out of phase.
@@ -200,11 +215,16 @@ void menu_t::draw_astral(float display_width, float display_height)
     };
     static constexpr astral::icon_id icons[]{astral::icon_id::mouse, astral::icon_id::crosshair, astral::icon_id::eye,
         astral::icon_id::person, astral::icon_id::lightning, astral::icon_id::gear, astral::icon_id::folder};
-    // Pages whose whole feature hangs on one switch wear a dot while it is on, so the state shows from any page.
+    // Feature pages wear a dot while something on them is working, so the state shows from any page. Automation has no
+    // main switch: any of its features counts, and the two that need the walk bot only with it.
     const bool running[k_page_count]{config::combat_settings.global.aimbot_enabled,
                                      config::combat_settings.global.triggerbot_enabled,
                                      config::visual_settings.m_player.enabled,
-                                     config::general_settings.m_walk_bot.enabled};
+                                     config::general_settings.m_walk_bot.enabled,
+                                     config::general_settings.auto_accept ||
+                                         (config::general_settings.m_walk_bot.enabled &&
+                                          (config::general_settings.m_walk_bot.auto_rejoin ||
+                                           config::general_settings.m_walk_bot.auto_disconnect))};
     for (int i = 0; i < k_page_count; ++i)
     {
         ImGui::PushID(i);
@@ -253,8 +273,9 @@ void menu_t::draw_astral(float display_width, float display_height)
         if (hover)
         {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("%s  (Ctrl+%d)%s%s", render::localization::tr(k_page_names[i]), i + 1,
-                              running[i] ? "  \xC2\xB7  " : "", running[i] ? render::localization::tr("On") : "");
+            // Below the header, so it never covers the other glyphs. The dot on the glyph already says "on".
+            astral::widgets::glyph_hint(render::localization::tr(k_page_names[i]), std::format("Ctrl+{}", i + 1).c_str(),
+                                        {center.x, min.y + k_header_height + 5.0f});
         }
         ImGui::PopID();
     }
@@ -379,37 +400,50 @@ void menu_t::draw_astral(float display_width, float display_height)
     }
 
     draw->AddLine({min.x + 12, max.y - k_footer_height}, {max.x - 12, max.y - k_footer_height}, packed(k_border_light));
-    // Footer identity strip: a plain disc stands in for a portrait, the name is bold and the role suffix muted, as in
-    // the reference bar. The search glyph comes from the icon atlas like the tab icons.
+    // Footer: who is signed in on the left, version and search on the right, and nothing between them until a control
+    // has something to say. The search glyph comes from the icon atlas like the tab icons.
     const auto footer_center = max.y - k_footer_height * 0.5f;
     const auto& footer_fonts = astral::widgets::get().fonts;
-    draw->AddCircleFilled({min.x + k_footer_inset + k_footer_avatar_radius, footer_center}, k_footer_avatar_radius,
-                          IM_COL32_WHITE, 32);
     const auto* user_name = menu_user_name();
+    const ImVec2 avatar{min.x + k_footer_inset + k_footer_avatar_radius, footer_center};
+    const ImVec2 avatar_extent{k_footer_avatar_radius, k_footer_avatar_radius};
+    if (auto* picture = bound_overlay().user_picture_texture(); picture != nullptr)
+        draw->AddImageRounded(reinterpret_cast<ImTextureID>(picture), avatar - avatar_extent, avatar + avatar_extent,
+                              {0.0f, 0.0f}, {1.0f, 1.0f}, IM_COL32_WHITE, k_footer_avatar_radius);
+    else
+    {
+        draw->AddCircleFilled(avatar, k_footer_avatar_radius, shade(0.56f), 32);
+        const auto initial = menu_user_initial(user_name);
+        astral::draw::text_cap_centered(
+            draw, footer_fonts.bold, 11.5f,
+            avatar.x - astral::draw::text_width(footer_fonts.bold, 11.5f, initial.c_str()) * 0.5f, footer_center,
+            IM_COL32_WHITE, initial.c_str());
+    }
     const auto name_left = min.x + k_footer_inset + k_footer_avatar_radius * 2.0f + k_footer_label_gap;
     const auto name_origin = astral::draw::text_cap_centered(draw, footer_fonts.bold, 12.5f, name_left, footer_center,
                                                              IM_COL32_WHITE, user_name);
     const auto name_right = name_origin.x + astral::draw::text_width(footer_fonts.bold, 12.5f, user_name);
-    astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, name_right, footer_center,
-                                    packed(k_text_muted), k_menu_user_role);
     // Search control: the finder's field grows out of this glyph and carries it along, so the bar has one widget in
     // that corner instead of a field floating in a popup over the menu.
     draw_finder_field();
-    // Between the name and the search glyph: how to use the control under the pointer, or how to get around.
-    const auto* hint = render::localization::tr(g_footer_hint != nullptr ? g_footer_hint
-                                                                         : "Ctrl+F to search, Ctrl+Tab for the next page");
-    const auto role_right = name_right + astral::draw::text_width(footer_fonts.regular, 12.0f, k_menu_user_role);
     // The version keeps its distance from the search field, which grows to the left while it is open.
     constexpr const char* version = "v" VESTA_VERSION;
     const auto version_left =
         m_finder_icon_min.x - 12.0f - astral::draw::text_width(footer_fonts.regular, 12.0f, version);
-    if (version_left > role_right + 18.0f)
+    if (version_left > name_right + 18.0f)
         astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, version_left, footer_center,
                                         packed(k_text_muted), version);
-    draw->PushClipRect({role_right + 18.0f, max.y - k_footer_height}, {version_left - 12.0f, max.y}, true);
-    astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, role_right + 18.0f, footer_center,
-                                    packed(k_text_muted), hint);
-    draw->PopClipRect();
+    // How to use the control under the pointer.
+    if (g_footer_hint != nullptr)
+    {
+        const auto* hint = render::localization::tr(g_footer_hint);
+        const auto hint_left = std::max(name_right + 18.0f, version_left - 16.0f -
+                                        astral::draw::text_width(footer_fonts.regular, 12.0f, hint));
+        draw->PushClipRect({name_right + 18.0f, max.y - k_footer_height}, {version_left - 12.0f, max.y}, true);
+        astral::draw::text_cap_centered(draw, footer_fonts.regular, 12.0f, hint_left, footer_center,
+                                        packed(k_text_muted), hint);
+        draw->PopClipRect();
+    }
 
     ImGui::SetCursorPos({0, 0});
     ImGui::Dummy({0, 0});
@@ -417,5 +451,15 @@ void menu_t::draw_astral(float display_width, float display_height)
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(4);
 
+}
+
+const char* user_display_name()
+{
+    return menu_user_name();
+}
+
+std::string user_initial()
+{
+    return menu_user_initial(menu_user_name());
 }
 } // namespace ui

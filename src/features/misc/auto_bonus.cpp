@@ -1,5 +1,8 @@
 #include <stdafx.hpp>
 #include <features/misc/misc.hpp>
+#include <features/misc/gun_record.hpp>
+#include <features/misc/walk_bot_logic.hpp>
+#include <features/aimbot/aimbot.hpp>
 #include <config/settings.hpp>
 #include <diagnostics/log_directory.hpp>
 #include <foundation/identity.hpp>
@@ -51,6 +54,16 @@ constexpr auto k_skip_log_interval = std::chrono::seconds(1);
     return 0;
 }
 
+[[nodiscard]] bool tap_allowed(const std::chrono::steady_clock::time_point now)
+{
+    const std::chrono::steady_clock::time_point engaged{
+        std::chrono::steady_clock::duration{features::aimbot::aim().view_engaged_ticks()}};
+    const bool fighting = features::aimbot::g_walk_autofire_parts.load(std::memory_order_acquire) != 0 ||
+                          now - engaged < std::chrono::milliseconds(600);
+    return walk_logic::bonus_tap_allowed(game::variables().get<std::int32_t>(CONVAR("game_type"_id)),
+                                         game::variables().get<std::int32_t>(CONVAR("game_mode"_id)), fighting);
+}
+
 [[nodiscard]] int clip_of(const std::uintptr_t weapon)
 {
     if (!weapon)
@@ -97,6 +110,7 @@ void log_weapon_automation(const char* reason, const std::uintptr_t weapon, cons
             return;
         std::error_code error{};
         std::filesystem::create_directories(directory, error);
+        diagnostics::roll_log(directory / L"auto-weapon-switch.log", 1024 * 1024);
         std::ofstream out(directory / L"auto-weapon-switch.log", std::ios::app);
         if (!out)
             return;
@@ -241,6 +255,9 @@ bool auto_bonus_t::begin_bonus_tap()
     // The reservation is set before the key goes down and cleared only when the key is released. Auto Weapon Switch's
     // claim takes this same mutex, so it cannot put a slot key into the pickup window.
     m_pickup_pending = true;
+    // Sample the hand before the key goes down: the game can apply the pickup before the next tick, and both workers
+    // compare against what was in hand when the key was sent.
+    m_tap_weapon = game::local_player().weapon();
     // The game can apply the pickup after the 40 ms key has been released. Keep the change observer in this
     // automation's context for the same window used to identify the bonus weapon.
     m_tap_activity_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
@@ -267,6 +284,15 @@ bool auto_bonus_t::pickup_tap_pending() const
 {
     std::scoped_lock lock(m_automation_mutex);
     return m_pickup_pending;
+}
+
+bool auto_bonus_t::holds_bonus(const std::uintptr_t weapon, const std::chrono::steady_clock::time_point now) const
+{
+    if (!weapon)
+        return false;
+    std::scoped_lock lock(m_automation_mutex);
+    return weapon == m_bonus_weapon.load(std::memory_order_acquire) ||
+           (now < m_tap_activity_until && weapon != m_tap_weapon);
 }
 
 void auto_bonus_t::reset_weapon_automation()
@@ -426,8 +452,13 @@ void auto_bonus_t::observe_bonus_weapon(const std::chrono::steady_clock::time_po
     const auto current = game::local_player().weapon();
     if (!current || current == m_tap_weapon || !game::rules::is_firearm(game::local_player().weapon_type()))
         return;
-    m_bonus_weapon.store(current, std::memory_order_release);
     m_tap_watch_until = {};
+    // A slot change by the player or another feature is not a pickup.
+    const auto pressed_at = m_tap_released - k_hold;
+    if (!walk_logic::bonus_pickup(std::ranges::find(m_tap_carried, current) != m_tap_carried.end(),
+                                  std::chrono::duration_cast<std::chrono::milliseconds>(now - pressed_at)))
+        return;
+    m_bonus_weapon.store(current, std::memory_order_release);
     log_bonus_decision("bonus_observed", "pickup produced a firearm", true);
 }
 
@@ -526,7 +557,6 @@ void auto_bonus_t::reset()
     }
     m_next_tap = {};
     m_press_started = {};
-    m_tap_weapon = 0;
     m_tap_watch_until = {};
     // Keep m_bonus_weapon across a menu pause or a feature toggle. Forgetting it would allow a blind pickup tap to
     // re-equip the same dry weapon; the shared latch is only cleared by a fresh clip read above zero.
@@ -701,6 +731,7 @@ void auto_bonus_t::tick()
     {
         if (now - m_press_started >= k_hold && send_key(false))
         {
+            m_tap_released = now;
             m_tap_watch_until = now + std::chrono::milliseconds(750);
             m_next_tap = now + std::chrono::milliseconds(std::clamp(cfg.interval_ms, 250, 5000));
         }
@@ -712,6 +743,13 @@ void auto_bonus_t::tick()
     {
         m_next_tap = now + k_retry;
         log_bonus_decision("bonus_skip", "text entry active");
+        return;
+    }
+
+    if (!tap_allowed(now))
+    {
+        m_next_tap = now + k_retry;
+        log_bonus_decision("bonus_skip", "not deathmatch, or in a fight");
         return;
     }
 
@@ -729,9 +767,9 @@ void auto_bonus_t::tick()
         log_bonus_decision("bonus_skip", "slot taken before tap");
         return;
     }
-    // Sample the weapon before the key goes down; the game can apply the pickup before the next tick, and the tap
-    // watch must compare against what was in hand when the key was sent.
-    m_tap_weapon = game::local_player().weapon();
+    m_tap_carried.clear();
+    for (const auto& gun : gun_record().read())
+        m_tap_carried.push_back(gun.id);
     m_tap_watch_until = {};
     if (send_key(true))
     {

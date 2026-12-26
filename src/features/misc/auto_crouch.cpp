@@ -127,7 +127,15 @@ void auto_crouch_t::tick()
         aim.enabled && config::combat_profile::activation_active(aim.activation_mode, aim.key);
     const auto trigger_active =
         trigger.enabled && config::combat_profile::activation_active(trigger.activation_mode, trigger.key);
-    if ((!aim_active && !trigger_active) || !game::local_player().alive())
+    // The walk bot fights with its own aim and trigger, which need no aimbot or triggerbot key.
+    const auto now = std::chrono::steady_clock::now();
+    const auto walk_enemy = features::aimbot::g_walk_autofire_parts.load(std::memory_order_acquire) != 0
+                                ? features::aimbot::g_walk_fight_enemy.load(std::memory_order_acquire)
+                                : 0;
+    if (walk_enemy)
+        m_walk_fight_at = now;
+    const auto walk_active = now - m_walk_fight_at <= k_target_loss_grace;
+    if ((!aim_active && !trigger_active && !walk_active) || !game::local_player().alive())
     {
         reset();
         return;
@@ -140,10 +148,9 @@ void auto_crouch_t::tick()
         return;
     }
 
-    const auto now = std::chrono::steady_clock::now();
     // The aimbot stores this target at the end of its previous tick. The view target carries a trigger target through
     // the gap before the next tick, and the crosshair covers the first trigger tick.
-    auto target = features::aimbot::aim().current_engaged_target();
+    auto target = walk_enemy ? walk_enemy : features::aimbot::aim().current_engaged_target();
     auto target_is_live = target != 0;
     if (!target)
     {
