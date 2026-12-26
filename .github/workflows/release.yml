@@ -67,10 +67,12 @@ jobs:
               $updated,
               [System.Text.UTF8Encoding]::new($false))
 
+            # The owner's name, so the bot is not listed as a contributor. Set for the whole job: the rebase below
+            # needs it, too.
+            & git config user.name 'hypnotized1337'
+            & git config user.email '110189669+hypnotized1337@users.noreply.github.com'
             & git add CMakeLists.txt
-            & git -c user.name='github-actions[bot]' `
-                  -c user.email='41898282+github-actions[bot]@users.noreply.github.com' `
-                  commit -m "Bump version to $version [skip release]"
+            & git commit -m "Bump version to $version [skip release]"
             if ($LASTEXITCODE -ne 0) {
               throw 'Could not commit the version bump.'
             }
