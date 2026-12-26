@@ -8,6 +8,7 @@
 #include <config/misc.hpp>
 #include <config/settings.hpp>
 #include <foundation/identity.hpp>
+#include <foundation/scope_exit.hpp>
 #include <game/memory/bound_services.hpp>
 #include <game/state/constants.hpp>
 #include <game/state/services.hpp>
@@ -215,10 +216,19 @@ void walk_bot_t::servo_scope(const clock::time_point now)
     const auto reloading =
         weapon.valid && weapon.weapon_type == game::rules::precision && weapon.is_reloading;
     // The scope was put up for one enemy. The walk bot clears its fight target when that enemy dies (or the fight is
-    // given up), and a new target replaces it; either way the knife goes out. Turning the walk bot or its aim off also
-    // ends the scope's ownership.
+    // given up): the knife goes out. A new target that is already there takes the scope over, and a living one that
+    // only just hid keeps it for a moment. Turning the walk bot or its aim off also ends the scope's ownership.
+    const auto alive = m_scope_target && game::bound_memory().process.load<std::int32_t>(
+                                             m_scope_target + SCHEMA("C_BaseEntity", "m_iHealth"_id)) > 0;
+    const auto move = walk_logic::scope_after(
+        m_scope_target, m_fight_target, alive,
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - m_fight_seen_at));
     const auto fight_over =
-        m_scope_target && (m_fight_target != m_scope_target || !cfg.enabled || !cfg.aim);
+        m_scope_target && (move == walk_logic::scope_move::leave || !cfg.enabled || !cfg.aim);
+    if (move == walk_logic::scope_move::take_over && !fight_over)
+        m_scope_target = m_fight_target;
+    // Scoped for an enemy that just went out of sight: no new taps, only wait for it.
+    const auto waiting = m_scope_target && !m_fight_target;
 
     const auto holster = [&]
     {
@@ -272,7 +282,7 @@ void walk_bot_t::servo_scope(const clock::time_point now)
                 m_scope_next = {};
                 return;
             }
-            if (now < m_scope_next)
+            if (now < m_scope_next || waiting)
                 return;
             if (reloading)
             {
@@ -306,12 +316,13 @@ void walk_bot_t::servo_scope(const clock::time_point now)
             }
             if (!scoped)
             {
-                if (!weapon.valid || reloading)
+                // Between two shots a bolt-action rifle leaves the scope and puts it back up by itself.
+                if (!weapon.valid || reloading || !weapon.weapon_ready)
                 {
                     m_scope_next = now + std::chrono::milliseconds(100);
                     return;
                 }
-                if (now < m_scope_next)
+                if (now < m_scope_next || waiting)
                     return;
                 if (m_scope_attempts >= k_switch_attempts)
                 {
@@ -496,7 +507,7 @@ void walk_bot_t::handle_knife(const player_state& player, const combat_plan& pla
     const auto distance = distance_2d(player.origin, plan.target);
     // Commit before drawing the knife. From this tick on the engagement owns the weapon slot, and the restore path
     // refuses to draw the gun while the lock target is alive and inside the leash.
-    if (m_rear_target != plan.enemy && distance <= k_knife_lock_enter_range)
+    if (distance <= k_knife_lock_enter_range)
         m_knife_locked = true;
 
     const auto weapon_type = game::local_player().weapon_type();
@@ -606,15 +617,36 @@ void walk_bot_t::ready_weapon(const player_state& player, const clock::time_poin
         return;
     }
     m_draw_attempts = 0;
-    // Auto Reload only runs while walking, so an empty gun in a fight has to be reloaded here.
+    reload_empty_gun(now);
+}
+
+// Auto Reload only runs while walking, so an empty gun in a fight has to be reloaded here.
+void walk_bot_t::reload_empty_gun(const clock::time_point now)
+{
     const auto weapon = simulation::ballistics().ctx();
-    if (weapon.valid && weapon.weapon == game::local_player().weapon() && weapon.clip == 0 && !weapon.is_reloading)
+    if (!weapon.valid || weapon.weapon != game::local_player().weapon() || weapon.clip != 0 || weapon.is_reloading)
+        return;
+    const auto guns = gun_record().read();
+    const auto held = std::ranges::find(guns, weapon.weapon, &walk_logic::carried_gun::id);
+    if (held == guns.end() || walk_logic::has_rounds(*held))
+    {
         press_reload(now);
+        return;
+    }
+    // Not a round left for it. Auto Weapon Switch deals with that when it is on; without it the other gun is still
+    // better than clicking an empty one.
+    const auto gun = best_gun();
+    if (config::get_runtime_snapshot()->general.m_walk_bot.auto_weapon_switch.enabled || !gun.weapon ||
+        gun.weapon == weapon.weapon || now < m_draw_next)
+        return;
+    m_draw_next = now + std::chrono::milliseconds(500);
+    tap_key(gun.key);
 }
 
 // The autofire shoots at the hitbox the aim is on. When that yields nothing for a while with a gun that could fire (the
 // head bobs, the enemy strafes), any hitbox the user allowed will do: a crosshair on the enemy must not just rest there.
-int walk_bot_t::fire_parts(const int aimed_part, const int allowed_parts, const clock::time_point now)
+int walk_bot_t::fire_parts(const int aimed_part, const int allowed_parts, const bool prefer_body,
+                           const clock::time_point now)
 {
     const auto pawn = game::local_player().pawn();
     const auto shots = pawn ? game::bound_memory().process.load<std::int32_t>(
@@ -627,7 +659,9 @@ int walk_bot_t::fire_parts(const int aimed_part, const int allowed_parts, const 
         m_quiet_shots = shots;
         m_quiet_since = now;
     }
-    return now - m_quiet_since > std::chrono::milliseconds(400) ? aimed_part | allowed_parts : aimed_part;
+    const auto fallback =
+        walk_logic::fallback_parts(aimed_part, allowed_parts, config::combat_profile::aim_part::head, prefer_body);
+    return now - m_quiet_since > std::chrono::milliseconds(400) ? fallback : aimed_part;
 }
 
 // One step (48 units) that way: no wall at knee height, and floor to stand on at the end of it. A ledge the player
@@ -661,7 +695,8 @@ void walk_bot_t::step_back(const simulation::nav_graph& graph, const player_stat
         m_step_back = {};
         for (const auto& way : ways)
         {
-            if (!step_is_safe(graph, player, way))
+            if (!step_is_safe(graph, player, way) ||
+                walk_logic::fire_distance(player.origin + way * 48.0f, m_flames) < walk_logic::k_fire_reach)
                 continue;
             if (m_step_back.length() < 0.5f)
                 m_step_back = way;
@@ -674,73 +709,6 @@ void walk_bot_t::step_back(const simulation::nav_graph& graph, const player_stat
         }
     }
     press_towards(m_step_back, player.view.y);
-}
-
-// Rear defense: the nearest enemy in the rear cone is latched, the view turns on it with the rear settings, and the
-// chosen weapon engages. The primary path reuses the walk bot's autofire and scope; the knife path calls the same
-// knife handler as the close-range feature.
-void walk_bot_t::handle_rear(const player_state& player, const combat_plan& plan, const clock::time_point now)
-{
-    const auto snapshot = config::get_runtime_snapshot();
-    const auto& cfg = snapshot->general.m_walk_bot;
-    if (!plan.enemy || game::bound_memory().process.load<std::int32_t>(
-                            plan.enemy + SCHEMA("C_BaseEntity", "m_iHealth"_id)) <= 0)
-    {
-        m_rear_target = 0;
-        m_knife_target = 0;
-        m_knife_locked = false;
-        (void)set_secondary_control(m_knife_attack, false);
-        return;
-    }
-    m_rear_target = plan.enemy;
-    m_fight_target = plan.enemy;
-    m_fight_seen_at = now;
-    m_react_until = {};
-
-    if (plan.weapon == 1)
-    {
-        m_knife_target = plan.enemy;
-        handle_knife(player, plan, now);
-        return;
-    }
-
-    m_knife_target = 0;
-    m_knife_locked = false;
-    if (m_knife_attack.pressed)
-        (void)set_secondary_control(m_knife_attack, false);
-    const auto held_type = game::local_player().weapon_type();
-    if (now >= m_rear_next_switch && (!game::rules::is_firearm(held_type) ||
-                                      (player.has_main_weapon && !walk_logic::main_weapon_type(held_type))))
-    {
-        m_rear_next_switch = now + std::chrono::milliseconds(500);
-        // A pistol drawn because the main weapon is empty is the right gun already.
-        const auto gun = best_gun();
-        if (gun.weapon != game::local_player().weapon())
-            tap_key(gun.key);
-    }
-    for (auto* control : {&m_forward, &m_back, &m_left, &m_right, &m_duck, &m_jump})
-        (void)set_control(*control, false);
-
-    // A scope left after a previous kill belongs to that kill. A scope tap already in flight, or a scope already up,
-    // simply takes the rear target; the old post-kill holster/draw states are dropped so the sniper is not cycled.
-    if (m_scope_state == scope_state::holstering || m_scope_state == scope_state::holstered ||
-        m_scope_state == scope_state::drawing)
-    {
-        m_scope_state = scope_state::idle;
-        m_scope_target = 0;
-        m_scope_next = {};
-    }
-    if (m_scope_state == scope_state::scoped || m_scope_state == scope_state::scoping)
-        m_scope_target = plan.enemy;
-    m_scope_wanted = true;
-    servo_scope(now);
-
-    const auto weapon = simulation::ballistics().ctx();
-    const auto scope_wait = cfg.auto_scope && weapon.valid && weapon.weapon_type == game::rules::precision &&
-                            !weapon.is_scoped && m_scope_state != scope_state::scoped;
-    features::aimbot::publish_walk_autofire_parts(fire_parts(plan.view.part, cfg.rear_defense_hitboxes, now));
-    features::aimbot::g_walk_autofire.store(!scope_wait, std::memory_order_release);
-    look(player, plan.view, false, now);
 }
 
 // Whether a game screen is over the world: the pause menu, the buy menu, the console, team select, a popup, the end of
@@ -768,6 +736,10 @@ void walk_bot_t::tick()
     const auto now = clock::now();
     if (cfg.aim_prediction_show)
         preview_predictions(now);
+    // Published on every way out of this function; only the ones past the gates below leave Own Aim in charge.
+    bool owns_aim = false;
+    const foundation::scope_exit publish_owner(
+        [&owns_aim]() noexcept { features::aimbot::g_walk_owns_aim.store(owns_aim, std::memory_order_release); });
     // The scope follows the state the last tick asked for: while a fight continues, that keeps it up without
     // cycling; the plan below asks for the next state.
     servo_scope(now);
@@ -794,7 +766,6 @@ void walk_bot_t::tick()
             m_knife_watch.clear();
         }
         m_knife_target = 0;
-        m_rear_target = 0;
         m_scope_wanted = false;
         (void)set_secondary_control(m_knife_attack, false);
         features::aimbot::g_walk_autofire.store(false, std::memory_order_release);
@@ -856,7 +827,6 @@ void walk_bot_t::tick()
         }
         m_knife_target = 0;
         m_knife_locked = false;
-        m_rear_target = 0;
         (void)set_secondary_control(m_knife_attack, false);
         features::aimbot::g_walk_autofire.store(false, std::memory_order_release);
         features::aimbot::publish_walk_autofire_parts(0);
@@ -918,7 +888,7 @@ void walk_bot_t::tick()
     // The walking direction, smoothed: random destinations prefer to keep it.
     if (const auto ground = flat(player.velocity); ground.length() > 60.0f)
     {
-        const auto blended = m_heading * 0.95f + flat_direction(ground) * 0.05f;
+        const auto blended = m_heading * 0.82f + flat_direction(ground) * 0.18f;
         m_heading = flat_direction(blended);
     }
     {
@@ -935,7 +905,6 @@ void walk_bot_t::tick()
         m_knife_restore = false;
         m_knife_target = 0;
         m_knife_locked = false;
-        m_rear_target = 0;
         features::aimbot::g_walk_autofire.store(false, std::memory_order_release);
         features::aimbot::publish_walk_autofire_parts(0);
         note_idle(8);
@@ -1011,6 +980,7 @@ void walk_bot_t::tick()
         return;
     }
     gate_movement(true);
+    owns_aim = cfg.aim && cfg.look;
 
     // Resolve a dry firearm before the fight plan draws any conclusions from the slot. The handshake removes the
     // aimbot's spray, trigger, seed press and scheduled shot on the combat worker; the switch then owns the slot while
@@ -1022,12 +992,14 @@ void walk_bot_t::tick()
 
     // Fighting comes first: an enemy in sight stops the walk for the aim, a spawn-protected one is walked round
     // sideways, a hit from someone unseen turns the view while the walk goes on.
+    see_fire(cfg.avoid_fire, player);
+    m_relaxed = walk_logic::strength(cfg.relaxed_walk, cfg.relaxed_walk_amount);
+    if (!cfg.relaxed_walk)
+        m_pause_until = {};
     const auto fight = combat(player, now);
     const auto knife_engagement =
-        ((fight.what == combat_plan::kind::knife && fight.enemy != 0) ||
-         (fight.what == combat_plan::kind::rear && fight.weapon == 1 && fight.enemy != 0)) &&
-        !auto_switch_owns;
-    if (auto_switch_owns && (fight.what == combat_plan::kind::knife || fight.what == combat_plan::kind::rear))
+        fight.what == combat_plan::kind::knife && fight.enemy != 0 && !auto_switch_owns;
+    if (auto_switch_owns && fight.what == combat_plan::kind::knife)
     {
         // The dry gun won the slot this tick. Drop the knife plan's latch so the next tick starts clean after the
         // switch instead of resuming a chase that never drew the knife.
@@ -1039,10 +1011,26 @@ void walk_bot_t::tick()
     // enabled with the previous fight's part for a pass. This is the part that owns the selected point, including a
     // multipoint cap or side.
     const auto engaging = fight.what == combat_plan::kind::engage;
-    if (!engaging && fight.what != combat_plan::kind::rear)
+    // Relaxed Walking stands for a moment, never exactly as long as the last time.
+    const auto pause = [&](const int ms, const bool look_around)
+    {
+        if (!cfg.relaxed_walk || ms <= 0)
+            return;
+        m_pause_until = now + std::chrono::milliseconds(static_cast<int>(
+                                  static_cast<float>(ms) * std::uniform_real_distribution<float>(0.6f, 1.4f)(m_random)));
+        const auto yaw = player.view.y * std::numbers::pi_v<float> / 180.0f;
+        m_pause_point = player.eye + foundation::vec3{std::cos(yaw), std::sin(yaw), 0.0f} * 800.0f;
+        m_pause_look = look_around;
+    };
+    if (m_fought && !engaging)
+        pause(cfg.relaxed_walk_fight_ms, false);
+    m_fought = engaging;
+    if (!engaging)
         m_quiet_target = 0;
+    if (engaging)
+        features::aimbot::g_walk_fight_enemy.store(fight.enemy, std::memory_order_release);
     features::aimbot::publish_walk_autofire_parts(
-        engaging ? fire_parts(fight.view.part, cfg.aim_hitboxes, now) : 0);
+        engaging ? fire_parts(fight.view.part, fight.view.allowed, cfg.aim_prefer_body, now) : 0);
     // Publish the permission only once the plan is known. The trigger worker runs at 250 Hz and could otherwise see
     // a true published for the current tick before handle_knife() suspends the gun autofire for a knife engagement.
     // A verified switch leaves the alternative firearm usable: only the handshake itself holds the aim. The slot-owner
@@ -1051,11 +1039,11 @@ void walk_bot_t::tick()
                                                 !m_blind,
                                             std::memory_order_release);
     // The knife leaves a different slot selected. Put the gun back as soon as the knife engagement is over, before
-    // the next fight (and the auto scope) starts. The rear handler draws its own primary when that is its weapon.
-    if (!auto_switch_owns && fight.what != combat_plan::kind::knife && fight.what != combat_plan::kind::rear)
+    // the next fight (and the auto scope) starts.
+    if (!auto_switch_owns && fight.what != combat_plan::kind::knife)
         restore_knife_weapon(&player, now);
 
-    if (fight.what != combat_plan::kind::knife && fight.what != combat_plan::kind::rear)
+    if (fight.what != combat_plan::kind::knife)
     {
         m_knife_target = 0;
         m_knife_locked = false;
@@ -1068,20 +1056,17 @@ void walk_bot_t::tick()
         handle_knife(player, fight, now);
         return;
     }
-    if (fight.what == combat_plan::kind::rear && !auto_switch_owns)
-    {
-        handle_rear(player, fight, now);
-        return;
-    }
     if (engaging)
     {
         note_idle(9);
-        release_movement();
+        // Standing in fire kills faster than most enemies: the feet leave it, the aim stays on the enemy.
+        if (!leave_fire(player, now))
+            release_movement();
         ready_weapon(player, now);
         look(player, fight.view, false, now);
         return;
     }
-    if (braking)
+    if (braking && walk_logic::fire_distance(player.origin, m_flames) >= walk_logic::k_fire_reach)
     {
         // The feet belong to Auto Stop until its shot is out; pressing the route's keys would fight the counter keys.
         release_movement();
@@ -1090,6 +1075,15 @@ void walk_bot_t::tick()
     // Never drop a jump or a climb halfway for these two; the way on is the only safe one there.
     const bool crossing = m_path && (m_action_index != static_cast<std::size_t>(-1) ||
                                      (!player.on_ground && !player.on_ladder));
+    if (!crossing && leave_fire(player, now))
+    {
+        const bool blind = fight.what == combat_plan::kind::blind;
+        gaze view = fight.view;
+        if (blind || fight.what == combat_plan::kind::none)
+            view = {gaze::mode::route, player.origin + m_fire_way * k_look_ahead};
+        look(player, view, blind, now);
+        return;
+    }
     if (fight.what == combat_plan::kind::blind && !crossing)
     {
         note_idle(9);
@@ -1117,6 +1111,31 @@ void walk_bot_t::tick()
         (void)set_control(m_jump, false);
         (void)set_control(m_duck, false);
         look(player, fight.view, false, now);
+        return;
+    }
+
+    // Nobody can walk during freeze time. Pressing on looked like being stuck, which left perfectly good crossings out
+    // of the routes for the rest of the life.
+    if (const auto rules = read_game_rules(); rules.valid && rules.freeze)
+    {
+        note_idle(10);
+        release_movement();
+        auto_reload(player, nullptr, now);
+        look(player, {}, true, now);
+        return;
+    }
+
+    // A moment to take in that the fight is over or the stop is reached, instead of running on at once.
+    if (now < m_pause_until && fight.what == combat_plan::kind::none && !crossing)
+    {
+        note_idle(9);
+        release_movement();
+        ready_weapon(player, now);
+        auto_reload(player, nullptr, now);
+        look(player,
+             m_pause_look ? check_corners(*graph, player, {gaze::mode::route, m_pause_point}, now)
+                          : gaze{gaze::mode::check, m_pause_point},
+             false, now);
         return;
     }
 
@@ -1153,6 +1172,19 @@ void walk_bot_t::tick()
         route = m_path;
     }
 
+    if (!crossing &&
+        wait_for_fire(*graph, route, player,
+                      mode == config::general_profile::walk_bot::recorded && !(cfg.hunt && m_hunt_target), now))
+    {
+        note_idle(11);
+        release_movement();
+        auto_reload(player, nullptr, now);
+        const gaze ahead{gaze::mode::route, point_at(*route, m_progress.load(std::memory_order_acquire) + k_look_ahead)};
+        look(player, fight.what == combat_plan::kind::react ? fight.view : check_corners(*graph, player, ahead, now),
+             false, now);
+        return;
+    }
+
     resume_after_pause(now);
     scan_obstacles(*route, player, now);
     const auto view = drive(*graph, *route, player, now);
@@ -1176,6 +1208,8 @@ void walk_bot_t::tick()
         m_recent.push_back(route->back().position);
         if (m_recent.size() > 6)
             m_recent.pop_front();
+        if (!(cfg.hunt && m_hunt_target)) // not on the way to an enemy
+            pause(cfg.relaxed_walk_stop_ms, true);
         release_movement();
         reset_route();
         return;

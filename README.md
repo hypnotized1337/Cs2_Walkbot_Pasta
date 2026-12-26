@@ -70,6 +70,8 @@ The loader installs PASTA, keeps it up to date and starts it.
 Moves your aim onto an enemy while a key is held, after a key press, or all the time.
 
 - Choose which body parts to aim at and how close to the crosshair an enemy must be.
+- With several enemies in reach, **Fight First** picks one: nearest to the crosshair, lowest health, looking at you, or
+  closest.
 - The humanizer controls how natural the movement looks: speed, curve, reaction time and small errors.
 - Recoil control pulls the aim down as you spray.
 - It can shoot through walls when the damage is above a minimum you set.
@@ -116,8 +118,13 @@ Plays for you. It walks around the map, finds enemies and fights them.
 - **Presets:** Legit is the calmest, Medium is balanced, and Rage is the fastest. You can change any setting afterwards.
 - **Routes:** it picks random points on the map, or follows routes that you recorded by walking them yourself.
 - **On the way:** it opens doors, breaks vents and glass, and can hunt enemies it knows about.
-- **In a fight:** it has its own aim, can spray, reacts when it is hit, and can turn on enemies behind it.
-- **Staying alive (off at first):** it can watch the spot where an enemy hid, and stop fighting while blinded.
+- **In a fight:** it has its own aim, can spray, and reacts when it is hit. You choose which enemy it fights first.
+- **Fewer headshots:** Prefer Body Aim goes for the body, and Avoid One Taps leaves the head alone until the enemy is down
+  to half health. The Legit preset turns both on.
+- **Calmer play (off at first):** Relaxed Walking looks around more slowly and pauses now and then. Soft Spray softens the
+  recoil control and can shoot in bursts.
+- **Staying alive (off at first):** it can watch the spot where an enemy hid, stop fighting while blinded, and
+  walk around fire.
 - **Target prediction:** aims at where a moving enemy is about to be, up to 100 ms ahead. It can also draw that position
   for every enemy, even while the Walk Bot is off.
 
@@ -134,7 +141,6 @@ The same page has smaller helpers. Turn the Walk Bot on to change them.
 | Auto Health Shot | Heals when your health is low and no enemy is near. Once on, it also works while the Walk Bot is off. |
 | Auto Weapon Switch | Changes to your other gun when the magazine is empty, and goes back to the primary once no enemy is around. |
 | Auto Reload | Reloads when no enemy can get a shot at you. |
-| Auto Pistol | Hold left mouse, and pistols that fire once per click keep firing as fast as they stay accurate. The same switch is on the Automation page, where it does not need the Walk Bot. |
 | Auto Buy | Buys the items you listed at the start of a round. Each game mode can have its own list. |
 
 ### Match automation
@@ -160,7 +166,9 @@ Found under **Misc**.
 ## Overlay panels
 
 Small panels you can leave on while you play: a status bar, active features, who is spectating you, and the bomb timer.
-There is also a log of shots and hits. Open the menu to drag a panel to a new place.
+The status bar shows the frame rate of the game.
+There is also a log that tells who you hit, where, and how much health they have left. Open the menu to drag a panel to a
+new place.
 
 ![Status bar, active features, spectators and bomb timer](docs/images/overlay-panels.png)
 
@@ -216,7 +224,8 @@ press Load PASTA.
 
 **A Walk Bot helper is greyed out.** Turn on **Enable Walk Bot** first.
 
-**The game runs slower.** In **Misc > Overlay**, turn off GPU Effects or lower the FPS limit.
+**The game runs slower.** In **Misc > Overlay**, turn on FPS Limiter, lower its limit, or turn
+off GPU Effects.
 
 For anything else, use **Misc > General > Diagnostic Report** and open an
 [issue](https://github.com/hypnotized1337/Cs2_Walkbot_Pasta/issues). Read the report before you share it.

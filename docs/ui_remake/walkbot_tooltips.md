@@ -12,18 +12,26 @@ then the ones around it, then the bare label.
 | --- | --- | --- |
 | (card row) | Enable Walk Bot | Turns the bot on. Off, it sends no input and the automation card below is disabled; its saved switches come back when this is turned on again. |
 | (card row) | Preset | How the bot fights. Legit is calm, Medium is balanced, Rage is as fast as it gets. Changing one of those settings yourself shows Custom. |
+| (card row) | Relaxed Walking | Walks without hurry: slower looks around, steadier steps and a short pause now and then. |
+| Relaxed Walking | Smoothness | How slowly it looks around on the way, and how long it stays on a corner. |
+| Relaxed Walking | Pause After Fights (ms) | About how long it stands once a fight is over. 0 walks on at once. |
+| Relaxed Walking | Pause At Stops (ms) | About how long it stands and looks around where a route ends. 0 walks on at once. Not while hunting an enemy. |
 | (card row) | Routes | Where the route comes from: random nav-mesh points, or the routes you recorded on this map and side. |
 | (card row) | Behaviour | How it moves and what it does on the way: hunting a seen enemy, turning the view, and breaking what is in the way. |
 | Behaviour | Hunt Enemies | Heads for a known enemy instead of the route, and back to the route source once there is none. |
 | Behaviour | Turn Camera | Turns the view along the route. Aim, the trigger, the menu and your own mouse always win over this. |
 | Behaviour | Break Obstacles | Attacks vents, boards and glass that block the way. Doors are opened whether this is on or off. |
-| (card row) | Own Aim | The bot's own hand: a quick smooth turn onto the chosen hitboxes, then tracking. Its trigger is Autofire below. |
-| Own Aim | Hand Speed | How fast the hand turns: 1 is a quick player, 2 a very fast one. |
-| Own Aim | Smoothing | Extra ease on the fight hand on top of its speed: 0 is mechanical, 100 is calm. |
+| Behaviour | Avoid Fire | Walks round burning floor, or waits until it is out when there is no way round. Caught in a fire, it steps out of it, also during a fight. |
+| (card row) | Own Aim | The bot's own hand: a quick smooth turn onto the chosen hitboxes, then tracking. Its trigger is Autofire below. The Aimbot tab pauses while the bot plays with this on. |
+| (card row) | Fight First | Which enemy in sight it fights first: the one nearest the crosshair, with the least health, looking at you, or closest to you. It stays on the enemy it is fighting unless another is clearly a better choice. |
+| Own Aim | Hand Speed | How fast it turns to an enemy and follows it: 1 is a quick player, 2 a very fast one. |
+| Own Aim | Smoothing | How soft the view moves in a fight: 0 is mechanical, 100 is calm but trails fast enemies. |
 | Own Aim | Jitter | Micro movement added to the hand while it tracks, in degrees. |
 | Own Aim | Reaction Time (ms) | How long a newly seen enemy has to stay in sight before the fight starts. |
 | Own Aim | Body If Lethal | Takes a chest shot instead of the head when the chest shot would already kill. |
-| Own Aim | Hitboxes | The hitboxes this hand may aim at: head, body, arms and legs, in any combination. |
+| Own Aim | Prefer Body Aim | The body before the head. The head is taken only when nothing else of the enemy is in sight. |
+| Own Aim | Avoid One Taps | Leaves the head alone until the enemy is down to half its health. An enemy that shows only its head is not fought until then. |
+| Own Aim | Hitboxes | What it may aim at and shoot. The highest one in sight is taken, unless Prefer Body Aim is on. |
 | Own Aim | Multi-Point | Aims at several points per hitbox — the centre plus capsule ends and lateral points — instead of one centre. |
 | Multi-Point | Performance | How many candidate points the geometry offers. High Performance is the cheapest per tick, Low the slowest. |
 | Multi-Point | Cap Points | Adds the ends of the hitbox capsule as aim points. |
@@ -32,6 +40,10 @@ then the ones around it, then the bare label.
 | Multi-Point | Head Scale | How far out from the head centre its points spread. |
 | Multi-Point | Body Scale | How far out from the chest centre its points spread. |
 | Multi-Point | Limbs Scale | How far out from the limb centres their points spread. |
+| Spray Mode | Soft Spray | Softer recoil control, a slightly later release of the trigger and a rest between bursts. |
+| Soft Spray | Smoothness | How soft the recoil control is and how late the trigger is released. Higher spreads the bullets more. |
+| Soft Spray | Burst Length | About how many shots it fires before it rests. 0 keeps firing until the enemy is gone. |
+| Soft Spray | Rest Between Bursts (ms) | About how long the trigger rests before the next burst. |
 | (card row) | Target Prediction | Aims Own Aim at where a moving enemy will be when the view gets there, and moves the hand along with it. |
 | Target Prediction | Max Lead (ms) | The furthest ahead it may aim. It uses only the time the hand still needs to get there. Lower is safer against sudden stops. |
 | Target Prediction | Show Prediction | Draws where every enemy will be, Max Lead ahead, and how far the guess misses. Always on, also with the Walk Bot off. |
@@ -42,13 +54,7 @@ then the ones around it, then the bare label.
 | Spray Mode | Settle Before First Shot (ms) | The lock has to stay inside the start error for this long, so the first bullet leaves on a settled crosshair. |
 | Spray Mode | Start Error | Aim error in degrees the lock must come inside before the spray may start. |
 | Spray Mode | Keep Error | Aim error the lock may drift to while spraying; past it the spray releases. |
-| Spray Mode | Spray Log (CSV) | Writes one CSV row per spray tick to Documents\PASTA\logs. A debug aid. |
-| (card row) | Rear Defense | Turns at once onto an enemy in the cone behind you, with its own aim settings and weapon. |
-| Rear Defense | Distance | How far behind you the cone reaches, in game units. |
-| Rear Defense | Rear FOV | Full width of the cone, centred on the back of the view. |
-| Rear Defense | Smoothing | How the rear hand turns: 0 snaps, 100 turns like the normal fight hand. |
-| Rear Defense | Hitboxes | The hitboxes the rear hand may aim at. |
-| Rear Defense | Weapon | What it engages with: the firearm in hand or the knife slot. |
+| Spray Mode | Spray Log (CSV) | Writes one CSV row per spray tick to Documents\PASTA\logs and keeps the newest 50 files. A debug aid. |
 | (card row) | React To Hits | When a hit lands from an enemy out of view, turns quickly toward the likely shooter — the nearest enemy that can see you — and fights once it is in view. |
 | (card row) | Remember Hidden Enemies | Stands and aims at the spot where the enemy it was fighting went out of sight. Off, it walks on. |
 | Remember Hidden Enemies | Remember For (ms) | How long it watches the spot. |
@@ -62,17 +68,17 @@ then the ones around it, then the bare label.
 | (card row) | Recorded Routes | Draws the routes recorded on this map and side. Recording itself is the Record Route Key. |
 | Recorded Routes | Record Route Key | Press it to start recording a route, walk it yourself, press it again to stop. Kept per map and side. |
 | Recorded Routes | Folder | Opens the folder the recorded routes are stored in. |
-| (card row) | Auto Crouch | Holds the game's duck bind while the aimbot is on a living target; lifts it when that target dies or breaks the sight line. |
-| (card row) | Auto Scope | Scopes sniper rifles while the bot's own aim fights; after a kill it leaves the scope and draws the primary for the next target. |
-| (card row) | Auto Bonus Weapon | Taps the pickup key on a timer to grab bonus weapons. Pauses while Auto Knife, Auto Health Shot or Auto Weapon Switch is acting, and won't re-pick an empty bonus weapon. |
+| (card row) | Auto Crouch | Crouches while the bot, the aimbot or the triggerbot is on a living enemy; stands up when that enemy dies or is out of sight. |
+| (card row) | Auto Scope | Scopes sniper rifles while the bot's own aim fights. Stays scoped when the next enemy is already in sight, else leaves the scope after the kill. |
+| (card row) | Auto Bonus Weapon | Taps the pickup key on a timer to grab bonus weapons. Only in deathmatch, and never in a fight. The bonus weapon stays in hand until it is empty. |
 | Auto Bonus Weapon | Pickup Key | The game bind that picks a weapon up. |
 | Auto Bonus Weapon | Interval | How often the pickup key is tapped, in milliseconds. |
-| (card row) | Auto Knife | Finishes an enemy inside knife range with slot 3 and a secondary attack instead of the gun. |
+| (card row) | Auto Knife | Finishes an enemy inside knife range with slot 3 and a secondary attack instead of the gun. Keeps the gun while another moving enemy is in sight. |
 | Auto Knife | Distance | The range in game units that counts as knife range. |
 | Auto Knife | Respawn Grace (ms) | A respawned enemy cannot be knifed until this much time has passed since its spawn. |
 | Auto Knife | Knife Only When Target Is AFK | Only knives an enemy that is standing still, so the bot does not chase an active player. |
 | Auto Knife | Show Eligibility Debug | Draws each enemy's knife anchor, spawn, moved flag and eligibility. |
-| (card row) | Auto Health Shot | Below the health threshold, after a pause in damage and with no enemy close, draws the health shot, injects and draws a firearm again. Works without the Walk Bot. |
+| (card row) | Auto Health Shot | Below the health threshold, after a pause in damage and with no enemy close, uses the health shot and draws a gun again. Goes back to the gun if an enemy turns up first. |
 | Auto Health Shot | Health Below | Uses the health shot below this health. |
 | Auto Health Shot | No Damage For | Waits this long after the last damage before using the health shot. |
 | Auto Health Shot | No Enemy Within | Never starts a use while a living enemy is this close. 0 turns the check off. |
@@ -84,8 +90,7 @@ then the ones around it, then the bare label.
 | Auto Weapon Switch | Primary Slot | The key that selects the primary firearm, sent to the game. |
 | Auto Weapon Switch | Pistol Slot | The key that selects the pistol, sent to the game. |
 | Auto Weapon Switch | Debug Log | Writes the Auto Weapon Switch decisions to the log. |
-| (card row) | Auto Reload | Reloads under half a magazine, but only when no enemy can get a line of fire during the reload. |
-| (card row) | Auto Pistol | Autofire shoots semi-automatic pistols as fast as they stay accurate. The same switch as on the Automation page. |
+| (card row) | Auto Reload | Reloads under half a magazine, but only when no enemy can get a line of fire during the reload. An empty gun is reloaded at once. |
 | (card row) | Auto Buy | Buy-menu codes bought on spawn: each item has a code, a side and a money condition. |
 | Auto Buy | Preset | The preset being edited: the default one, or one per game mode. |
 | Auto Buy | Own Preset | Uses this mode's preset instead of the default one. |

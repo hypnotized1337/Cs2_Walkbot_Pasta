@@ -169,6 +169,7 @@ bool config_tile(const config::library_entry& entry, const float width)
     const auto hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(min, max);
     const auto hover_t = animate_state(g_hover_animations, ImGui::GetID("##tile"), hovered, 0.15f);
     const auto active = library.is_active(entry);
+    const auto edited = active && library.active_edited();
     tile_background(draw, min, max, hover_t, active);
 
     const auto broken = entry.problem != config::file::problem::none;
@@ -187,13 +188,21 @@ bool config_tile(const config::library_entry& entry, const float width)
     ImGui::SetCursorScreenPos({x, min.y + (k_tile_height - button) * 0.5f});
     static constexpr std::array<menu_action, 4> k_actions{
         {{"Overwrite with current"}, {"Rename"}, {"Duplicate"}, {"Delete", tone::danger, true}}};
+    // Save sits beside the menu while there are changes, so the menu offers the way back instead of a second save.
+    static constexpr std::array<menu_action, 4> k_edited_actions{
+        {{"Discard changes", tone::danger, true}, {"Rename"}, {"Duplicate"}, {"Delete", tone::danger, true}}};
     static constexpr std::array<menu_action, 1> k_broken_actions{{{"Delete", tone::danger, true}}};
     const auto chosen =
-        broken ? (action_menu("##menu", k_broken_actions) == 0 ? 3 : -1) : action_menu("##menu", k_actions);
+        broken   ? (action_menu("##menu", k_broken_actions) == 0 ? 3 : -1)
+        : edited ? action_menu("##menu", k_edited_actions)
+                 : action_menu("##menu", k_actions);
     switch (chosen)
     {
         case 0:
-            report(key, library.overwrite(entry), "Overwritten");
+            if (edited)
+                report(key, library.load(entry), "Loaded");
+            else
+                report(key, library.overwrite(entry), "Overwritten");
             changed = true;
             break;
         case 1:
@@ -215,11 +224,20 @@ bool config_tile(const config::library_entry& entry, const float width)
         default:
             break;
     }
-    if (!broken && !changed)
+    // The config in use has nothing to load; it gets the one bright button once there is something to save.
+    if (!broken && !changed && (!active || edited))
     {
         x -= 6.0f + 74.0f;
         ImGui::SetCursorScreenPos({x, min.y + (k_tile_height - button) * 0.5f});
-        if (pill_button("##load", "Load", 74.0f, tone::accent, button))
+        if (edited)
+        {
+            if (pill_button("##save", "Save", 74.0f, tone::accent, button))
+            {
+                report(key, library.overwrite(entry), "Saved");
+                changed = true;
+            }
+        }
+        else if (pill_button("##load", "Load", 74.0f, tone::normal, button))
         {
             report(key, library.load(entry), "Loaded");
             changed = true;
@@ -273,8 +291,11 @@ bool config_tile(const config::library_entry& entry, const float width)
         {
             if (active)
                 subtitle = std::string(render::localization::tr("In use")) + "  ·  ";
-            subtitle +=
-                entry.legacy ? std::string(render::localization::tr("Old format")) : format_date(entry.saved_at);
+            if (edited)
+                subtitle += render::localization::tr("Unsaved changes");
+            else
+                subtitle +=
+                    entry.legacy ? std::string(render::localization::tr("Old format")) : format_date(entry.saved_at);
         }
         draw->AddText({text_x, min.y + 37.0f}, packed(color), subtitle.c_str());
         draw->PopClipRect();

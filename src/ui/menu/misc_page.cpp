@@ -170,7 +170,7 @@ void draw_overlay_tab()
                            dpi_scales.begin(), dpi_scales.end(), [&](const float left, const float right)
                            { return std::abs(left - p.menu_scale) < std::abs(right - p.menu_scale); });
                        int dpi_index = static_cast<int>(std::distance(dpi_scales.begin(), closest_scale));
-                       select_row("DPI Scale", dpi_index, dpi_labels);
+                       select_row("Menu Size", dpi_index, dpi_labels);
                        p.menu_scale = dpi_scales[std::clamp(dpi_index, 0, static_cast<int>(dpi_scales.size()) - 1)];
                    });
     card_in_column("engine", "ENGINE", 4, 1,
@@ -188,18 +188,21 @@ void draw_overlay_tab()
                    [&]
                    {
                        toggle_row("OBS Bypass", p.obs_bypass);
-                       toggle_popup_row("Show Watermark", p.m_watermark.enabled, 4,
+                       toggle_popup_row("Show Watermark", p.m_watermark.enabled, 5,
                                         [&]
                                         {
                                             toggle_row("Show Ping", p.m_watermark.show_ping);
                                             toggle_row("Show Loss", p.m_watermark.show_loss);
                                             toggle_row("Show CPU Load", p.m_watermark.show_cpu);
                                             toggle_row("Show FPS", p.m_watermark.show_fps);
+                                            toggle_row("Show Profile", p.m_watermark.show_profile);
                                         });
                        toggle_row("Show Spectators", p.m_spectator_list.enabled);
-                       toggle_popup_row("Show Event Log", p.m_event_log.enabled, 3,
+                       toggle_popup_row("Show Event Log", p.m_event_log.enabled, 4,
                                         [&]
                                         {
+                                            static constexpr const char* positions[]{"Top Left", "Top Right"};
+                                            select_row("Position", p.m_event_log.position, positions);
                                             slider_row("Duration", p.m_event_log.duration, 0.5f, 20.0f, " s", 0.5f);
                                             slider_row("Maximum Entries", p.m_event_log.max_entries, 1, 5);
                                             int event_mask = (p.m_event_log.show_shots ? 1 : 0) |

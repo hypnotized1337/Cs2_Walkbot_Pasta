@@ -281,8 +281,9 @@ bool pill_button(const char* id, const char* label, const float width, const ton
     const auto base = tone_color(kind);
     draw->AddRectFilled(min, max, packed(dimmed(library_colors().outline, dim)), k_control_rounding);
     ImVec4 fill = library_colors().panel;
-    ImVec4 ink = mix(library_colors().text_dim, library_colors().text, std::max(hover_t, held_t));
-    ImVec4 border = mix(library_colors().border, library_colors().border_light, std::max(hover_t, focus_t));
+    // Never as dim as a disabled button: at rest it still has to read as something to press.
+    ImVec4 ink = mix(library_colors().text_dim, library_colors().text, std::max({0.65f, hover_t, held_t}));
+    ImVec4 border = mix(library_colors().border, library_colors().border_light, std::max({0.65f, hover_t, focus_t}));
     if (kind == tone::accent)
     {
         const auto normal = ImVec4{library_colors().accent.x, library_colors().accent.y, library_colors().accent.z, 1.0f};

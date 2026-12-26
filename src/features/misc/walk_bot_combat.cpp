@@ -62,14 +62,15 @@ struct aim_choice
 };
 
 // Picks the point its own aim goes to from the hitboxes the user allowed. The selected parts have a fixed order
-// (head, body, arms, legs), so selecting the head keeps the one-tap aim and deselecting it moves the aim down; a
+// (head, body, arms, legs), so selecting the head keeps the one-tap aim and deselecting it moves the aim down; Prefer
+// Body Aim puts the body first and leaves the head for an enemy that shows nothing else of it. A
 // checked body point that would kill wins over the head when "Body If Lethal" is on. Every point has to be in sight,
 // so an enemy behind cover by the chosen part is not fought through it. With multipoint enabled the centre, capsule
 // ends and lateral points are candidates; each one lies on the hitbox capsule the trigger traces, so the chosen point
 // is immediately shootable rather than needing a centre-only handoff.
 template<typename visible_fn>
 [[nodiscard]] aim_choice choose_aim_point(const game::player_snapshot& other, const int hitbox_mask,
-                                          const bool body_lethal, const bool multipoint,
+                                          const bool body_lethal, const bool prefer_body, const bool multipoint,
                                           const config::combat_profile::multipoint_settings& multipoint_settings,
                                           const foundation::vec3& eye, const foundation::vec3& view, visible_fn&& visible,
                                           const int preferred_hitbox = -1,
@@ -105,7 +106,8 @@ template<typename visible_fn>
             continue;
         const auto hitgroup = game::hitbox_data().hitgroup_from_hitbox(box.index);
         const auto body_part = simulation::aim_part_of(box, hitgroup);
-        if ((mask & body_part) == 0)
+        // The neck is never the goal: the head or the chest next to it is the better one.
+        if ((mask & body_part) == 0 || (body_part == part::body && hitgroup == game::rules::hitgroup::head))
             continue;
         // Body If Lethal may only prefer a body point the user actually checked; it never widens the mask.
         const auto may_be_lethal_body = body_lethal && body_part == part::body;
@@ -138,7 +140,10 @@ template<typename visible_fn>
             // win a slot and then be rejected by the final view check.
             const auto in_view = std::abs(offset.y) <= k_half_fov_yaw && std::abs(offset.x) <= k_half_fov_pitch;
             const auto sticky = in_view && preferred_hitbox == box.index && preferred_candidate == candidate;
-            const auto score = angle - (sticky ? 0.25f : 0.0f);
+            // The order of the body hitboxes outweighs any angle.
+            const auto order = body_part == part::body ? 1000.0f * static_cast<float>(walk_logic::body_rank(box.index))
+                                                       : 0.0f;
+            const auto score = order + angle - (sticky ? 0.25f : 0.0f);
             // Check the line of sight only when this point can improve a slot. With multipoint enabled a head has
             // several candidates, and testing all of them through the collision world every movement tick is wasted
             // when the closest one already won.
@@ -156,20 +161,14 @@ template<typename visible_fn>
     if (best_lethal_body.found)
         return {best_lethal_body.point, best_lethal_body.part, true, best_lethal_body.hitbox,
                 best_lethal_body.candidate};
-    for (std::size_t i = 0; i < parts.size(); ++i)
+    // Slots of `parts`, first choice first.
+    const auto order = prefer_body ? std::array<std::size_t, 4>{1, 2, 3, 0} : std::array<std::size_t, 4>{0, 1, 2, 3};
+    for (const auto i : order)
         if ((mask & parts[i]) != 0 && best[i].found)
             return {best[i].point, best[i].part, true, best[i].hitbox, best[i].candidate};
     return {};
 }
 
-// The rear cone is a full width centred on the direction opposite the view: 120 degrees means the nearest 120
-// degrees of the player's back.
-[[nodiscard]] bool in_rear_cone(const foundation::vec3& eye, const foundation::vec3& view,
-                                const foundation::vec3& point, const float cone)
-{
-    const auto offset = view_offset(eye, view, point);
-    return std::abs(offset.y) >= 180.0f - std::clamp(cone, 10.0f, 180.0f) * 0.5f;
-}
 } // namespace
 
 void walk_bot_t::preview_predictions(const clock::time_point now)
@@ -218,8 +217,6 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
 {
     const auto snapshot = config::get_runtime_snapshot();
     const auto& cfg = snapshot->general.m_walk_bot;
-    if (!cfg.rear_defense)
-        m_rear_target = 0;
     const auto health = game::local_player().health();
     const bool hit = m_last_health > 0 && health > 0 && health < m_last_health;
     m_last_health = health;
@@ -237,7 +234,6 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
     m_blind = blind;
     if (blind)
     {
-        m_rear_target = 0;
         m_knife_target = 0;
         m_knife_locked = false;
         m_react_until = {};
@@ -258,13 +254,28 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
     { return !world.valid() || !world.trace_ray(player.eye, point).hit; };
     // A knife needs a walkable line at leg height, not just a head visible over a wall. The eye-to-head trace clears
     // low cover, which made the bot draw the knife and press into a wall for enemies on the far side of it.
+    const bool in_fire = walk_logic::fire_distance(player.origin, m_flames) < walk_logic::k_fire_reach;
     const auto knife_reachable = [&](const game::player_snapshot& other)
     {
+        if (in_fire)
+            return false; // out of the fire first; the gun can shoot on the way
         if (!world.valid())
             return true;
         const auto from = player.origin + foundation::vec3{0.0f, 0.0f, 20.0f};
         const auto to = other.origin + foundation::vec3{0.0f, 0.0f, 20.0f};
-        return !world.trace_ray(from, to).hit;
+        if (world.trace_ray(from, to).hit)
+            return false;
+        // And floor all the way: a clear line across a gap ends at the bottom of it.
+        const auto steps = static_cast<int>(distance_2d(from, to) / 40.0f);
+        for (int i = 1; i <= steps; ++i)
+        {
+            const auto at = from + (to - from) * (static_cast<float>(i) / static_cast<float>(steps + 1));
+            if (walk_logic::fire_distance(at - foundation::vec3{0.0f, 0.0f, 20.0f}, m_flames) < walk_logic::k_fire_reach)
+                return false;
+            if (!world.trace_ray(at, at - foundation::vec3{0.0f, 0.0f, 64.0f}).hit)
+                return false;
+        }
+        return true;
     };
     // One record per enemy: the first place it was seen and whether it ever left that place. A target that was moving
     // when first seen, or moved later, is never a knife candidate until its record is refreshed by a respawn. This is
@@ -356,9 +367,8 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                 ++it;
         }
     };
-    // Reads the game once per enemy and tick: only while something uses the record. The rear defence
-    // falls back on it when the enemy it chases with the knife is no longer the one behind.
-    if (cfg.auto_knife || cfg.auto_knife_debug || cfg.rear_defense)
+    // Reads the game once per enemy and tick: only while something uses the record.
+    if (cfg.auto_knife || cfg.auto_knife_debug)
         update_knife_watch();
     // The respawn grace applies to every auto-knife selection, whether or not the AFK filter is on.
     const auto knife_grace_ready = [&](const std::uintptr_t pawn)
@@ -379,10 +389,16 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
         cfg.autofire && snapshot->combat.get(game::local_player().weapon_type()).triggerbot.checks.smoke;
     const auto smoked = [&](const foundation::vec3& point)
     { return smoke_blocks && features::aimbot::line_through_smoke(player.eye, point); };
+    const auto allowed_parts = [&](const game::player_snapshot& other)
+    {
+        return walk_logic::own_aim_parts(cfg.aim_hitboxes & config::combat_profile::aim_part::all,
+                                         config::combat_profile::aim_part::head, cfg.aim_avoid_one_tap, other.health);
+    };
     // The aim at a fight target: at the point itself, or with prediction at where it is by the time the view gets there.
     const auto engage = [&](const game::player_snapshot& other, const aim_choice& aim)
     {
         gaze view{gaze::mode::fight, aim.point, 0.0f, 0.0f, aim.part};
+        view.allowed = allowed_parts(other);
         if (cfg.aim_prediction)
         {
             if (m_motion_world != players || !m_motion.tracks(other.pawn))
@@ -400,8 +416,8 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             // finishes, so the crosshair arrives on the enemy and not in front of it.
             const bool turning = m_turn_active && m_turn_point.distance(aim.point) < 96.0f;
             const auto turn_left = turning ? m_turn_duration * (1.0f - m_turn_progress) : 0.0f;
-            const auto lead =
-                std::clamp(age + k_view_delay + turn_left, 0.0f, static_cast<float>(cfg.aim_prediction_max_ms) * 0.001f);
+            const auto lead = std::clamp(age + k_view_delay + turn_left, 0.0f,
+                                         static_cast<float>(cfg.aim_prediction_max_ms) * 0.001f);
             auto moved = m_motion.displacement(lead);
             // Nobody runs through a wall.
             if (world.valid() && moved.length() > 0.5f)
@@ -423,6 +439,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
         return plan;
     };
 
+    std::vector<std::uintptr_t> sighted; // every enemy that could be shot now
     const game::player_snapshot* fight = nullptr;
     aim_choice fight_aim{};
     float fight_score = 0.0f;
@@ -459,8 +476,8 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             continue;
         const auto preferred_hitbox = other.pawn == m_fight_aim_pawn ? m_fight_aim_hitbox : -1;
         const auto preferred_candidate = other.pawn == m_fight_aim_pawn ? m_fight_aim_candidate : -1;
-        const auto aim = choose_aim_point(other, cfg.aim_hitboxes, cfg.aim_body_lethal, cfg.aim_multipoint,
-                                          cfg.aim_multipoint_config, player.eye, player.view, in_sight,
+        const auto aim = choose_aim_point(other, allowed_parts(other), cfg.aim_body_lethal, cfg.aim_prefer_body,
+                                          cfg.aim_multipoint, cfg.aim_multipoint_config, player.eye, player.view, in_sight,
                                           preferred_hitbox, preferred_candidate);
         if (!aim.valid)
             continue;
@@ -468,10 +485,17 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
         const bool in_view = std::abs(offset.y) <= k_half_fov_yaw && std::abs(offset.x) <= k_half_fov_pitch;
         if (!in_view || smoked(aim.point))
             continue;
-        // The one nearest the crosshair, and the one already fought when it is about as near.
-        auto score = std::hypot(offset.x, offset.y) + distance * 0.01f;
-        if (other.pawn == m_fight_target)
-            score *= 0.6f;
+        sighted.push_back(other.pawn);
+        const auto theirs = view_offset(head, other.eye_angles, player.eye);
+        const auto since_shot = game_time - other.last_fired_time;
+        const auto score = walk_logic::fight_score(static_cast<walk_logic::target_choice>(cfg.target_choice),
+                                                   {.angle = std::hypot(offset.x, offset.y),
+                                                    .distance = distance,
+                                                    .health = other.health,
+                                                    .their_angle = std::hypot(theirs.x, theirs.y),
+                                                    .just_fired = other.last_fired_time > 0.0f && since_shot >= 0.0f &&
+                                                                  since_shot < 1.0f,
+                                                    .current = other.pawn == m_fight_target});
         if (!fight || score < fight_score)
         {
             fight = &other;
@@ -480,81 +504,19 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
         }
     }
 
-    // Rear defense is latched: after the first 180-degree turn the enemy is no longer behind the view, so the rear
-    // cone is only used to acquire it. The engagement ends when it dies, hides or gets too far away.
-    if (cfg.rear_defense && m_rear_target)
+    // Somebody else in sight who is not standing still: running at the knife's target would be a free kill for them.
+    const auto other_threat = [&](const std::uintptr_t knifed)
     {
-        for (const auto& other : *players)
-        {
-            if (other.pawn != m_rear_target || other.health <= 0 || other.invulnerable ||
-                !game::local_player().is_enemy(other.team))
-                continue;
-            const auto distance = other.origin.distance(player.origin);
-            if (distance > cfg.rear_defense_distance * 1.35f)
-                break;
-            const auto aim = choose_aim_point(other, cfg.rear_defense_hitboxes, false, false,
-                                              config::combat_profile::multipoint_settings{}, player.eye,
-                                              player.view, in_sight);
-            if (!aim.valid)
-                break;
-            combat_plan plan{};
-            plan.what = combat_plan::kind::rear;
-            plan.view = {gaze::mode::rear, aim.point, 0.0f, 0.0f, aim.part};
-            plan.enemy = other.pawn;
-            plan.target = other.origin;
-            plan.distance = distance;
-            plan.weapon = std::clamp(cfg.rear_defense_weapon, 0, 1);
-            // A knife cannot cross low cover; fall back to the gun rather than walking into the wall.
-            if (plan.weapon == 1 && !knife_reachable(other))
-                plan.weapon = 0;
-            return plan;
-        }
-        m_rear_target = 0;
-    }
+        // Held for a moment, or an enemy at the edge of a wall would swap knife and gun back and forth.
+        if (std::ranges::any_of(sighted, [&](const auto pawn) { return pawn != knifed && !knife_afk_ready(pawn); }))
+            m_knife_threat_until = now + std::chrono::milliseconds(1500);
+        return now < m_knife_threat_until;
+    };
 
-    // Acquisition: nearest visible enemy inside the rear cone and its own proximity threshold.
-    if (cfg.rear_defense)
+    // A knife engagement is latched: the enemy is followed while it is alive, visible and inside the leash.
+    if (m_knife_target && cfg.auto_knife)
     {
-        const game::player_snapshot* rear = nullptr;
-        aim_choice rear_aim{};
-        float rear_distance = cfg.rear_defense_distance;
-        for (const auto& other : *players)
-        {
-            if (other.health <= 0 || !other.pawn || other.pawn == player.pawn || other.invulnerable ||
-                !game::local_player().is_enemy(other.team))
-                continue;
-            const auto distance = other.origin.distance(player.origin);
-            if (distance > rear_distance)
-                continue;
-            const auto aim = choose_aim_point(other, cfg.rear_defense_hitboxes, false, false,
-                                              config::combat_profile::multipoint_settings{}, player.eye,
-                                              player.view, in_sight);
-            if (!aim.valid || !in_rear_cone(player.eye, player.view, aim.point, cfg.rear_defense_fov))
-                continue;
-            rear = &other;
-            rear_aim = aim;
-            rear_distance = distance;
-        }
-        if (rear)
-        {
-            combat_plan plan{};
-            plan.what = combat_plan::kind::rear;
-            plan.view = {gaze::mode::rear, rear_aim.point, 0.0f, 0.0f, rear_aim.part};
-            plan.enemy = rear->pawn;
-            plan.target = rear->origin;
-            plan.distance = rear_distance;
-            plan.weapon = std::clamp(cfg.rear_defense_weapon, 0, 1);
-            if (plan.weapon == 1 && !knife_reachable(*rear))
-                plan.weapon = 0;
-            return plan;
-        }
-    }
-
-    // A knife engagement is latched too: the enemy is followed while it is alive, visible and inside the leash.
-    if (m_knife_target && (cfg.auto_knife || (cfg.rear_defense && cfg.rear_defense_weapon == 1)))
-    {
-        const auto leash = m_rear_target == m_knife_target ? cfg.rear_defense_distance * 1.35f
-                                                           : cfg.auto_knife_distance * 1.5f;
+        const auto leash = cfg.auto_knife_distance * 1.5f;
         for (const auto& other : *players)
         {
             if (other.pawn != m_knife_target || other.health <= 0 || !other.pawn || other.invulnerable ||
@@ -563,7 +525,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             const auto distance = other.origin.distance(player.origin);
             // Once the knife is committed at stab range, do not re-run the acquisition filters while the target stays
             // in the hysteresis leash. This is what keeps a point-blank chase from alternating between knife and gun.
-            const auto committed = m_knife_locked && cfg.auto_knife && m_rear_target != m_knife_target;
+            const auto committed = !in_fire && m_knife_locked;
             if (committed)
             {
                 if (distance > cfg.auto_knife_distance * k_knife_lock_leash)
@@ -577,17 +539,13 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
             {
                 if (distance > leash || std::abs(other.origin.z - player.origin.z) > 48.0f)
                     break;
-                // A rear-defense knife target is an active threat and may move. The close-range feature's respawn
-                // grace and AFK switch also end the chase if its chosen target is too fresh or has moved since first
-                // seen.
-                if (m_rear_target != m_knife_target)
+                // The respawn grace and the AFK switch also end the chase, if its target is too fresh or has moved
+                // since it was first seen.
+                if (!knife_grace_ready(other.pawn) || (cfg.auto_knife_afk_only && !knife_afk_ready(other.pawn)) ||
+                    other_threat(other.pawn))
                 {
-                    if (!knife_grace_ready(other.pawn) ||
-                        (cfg.auto_knife_afk_only && !knife_afk_ready(other.pawn)))
-                    {
-                        m_knife_target = 0;
-                        break;
-                    }
+                    m_knife_target = 0;
+                    break;
                 }
                 if (!knife_reachable(other))
                 {
@@ -610,8 +568,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
         m_knife_locked = false;
     }
 
-    // Acquisition: the nearest visible enemy inside the close-range threshold, from any direction. The rear defense
-    // above already took the enemies behind when it is enabled.
+    // Acquisition: the nearest visible enemy inside the close-range threshold, from any direction.
     if (cfg.auto_knife)
     {
         const game::player_snapshot* close = nullptr;
@@ -628,7 +585,7 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                 continue;
             if (cfg.auto_knife_afk_only && !knife_afk_ready(other.pawn))
                 continue;
-            if (!knife_reachable(other))
+            if (other_threat(other.pawn) || !knife_reachable(other))
                 continue;
             const auto head = head_of(other);
             if (!in_sight(head))
@@ -689,8 +646,8 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                 {
                     const auto preferred_hitbox = other.pawn == m_fight_aim_pawn ? m_fight_aim_hitbox : -1;
                     const auto preferred_candidate = other.pawn == m_fight_aim_pawn ? m_fight_aim_candidate : -1;
-                    const auto aim = choose_aim_point(other, cfg.aim_hitboxes, cfg.aim_body_lethal,
-                                                      cfg.aim_multipoint, cfg.aim_multipoint_config, player.eye,
+                    const auto aim = choose_aim_point(other, allowed_parts(other), cfg.aim_body_lethal,
+                                                      cfg.aim_prefer_body, cfg.aim_multipoint, cfg.aim_multipoint_config, player.eye,
                                                       player.view, in_sight, preferred_hitbox,
                                                       preferred_candidate);
                     if (aim.valid && !smoked(aim.point))
@@ -751,19 +708,19 @@ walk_bot_t::combat_plan walk_bot_t::combat(const player_state& player, const clo
                 shooter = &other;
             }
         }
-        const auto toward = shooter
-                                ? flat_direction(shooter->origin - player.origin)
-                                : foundation::vec3{-std::cos(player.view.y * std::numbers::pi_v<float> / 180.0f),
-                                                   -std::sin(player.view.y * std::numbers::pi_v<float> / 180.0f), 0.0f};
-        const auto spread =
-            std::uniform_real_distribution<float>(-15.0f, 15.0f)(m_random) * std::numbers::pi_v<float> / 180.0f;
-        const foundation::vec3 rough{toward.x * std::cos(spread) - toward.y * std::sin(spread),
-                                     toward.x * std::sin(spread) + toward.y * std::cos(spread), 0.0f};
-        const auto reach = shooter ? std::min(nearest, 1500.0f) : 600.0f;
-        m_react_point = player.eye + rough * reach;
+        // Nobody can see the player: a fall, fire or a grenade. Turning round for that only loses the way.
         if (shooter)
+        {
+            const auto toward = flat_direction(shooter->origin - player.origin);
+            const auto spread = std::uniform_real_distribution<float>(-15.0f, 15.0f)(m_random) *
+                                std::numbers::pi_v<float> / 180.0f;
+            const foundation::vec3 rough{toward.x * std::cos(spread) - toward.y * std::sin(spread),
+                                         toward.x * std::sin(spread) + toward.y * std::cos(spread), 0.0f};
+            m_react_point = player.eye + rough * std::min(nearest, 1500.0f);
             m_react_point.z = shooter->origin.z + 64.0f;
-        m_react_until = now + std::chrono::milliseconds(std::uniform_int_distribution<int>(1200, 1600)(m_random));
+            m_react_until =
+                now + std::chrono::milliseconds(std::uniform_int_distribution<int>(1200, 1600)(m_random));
+        }
     }
     if (now < m_react_until)
         return {combat_plan::kind::react, {gaze::mode::fight, m_react_point, 0.0f}, {}};

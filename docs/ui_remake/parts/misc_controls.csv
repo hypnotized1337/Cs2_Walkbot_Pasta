@@ -17,7 +17,7 @@ Misc/General,Support,Logs,action,@action.misc.open_logs_folder,,,,Always,src/ui/
 Misc/General,Support,First-run Guide,action,@action.misc.show_first_run_guide,,,,Always,src/ui/menu/misc_page.cpp,146
 Misc/General,Support,Unload PASTA,action,@action.misc.unload,,,,Always,src/ui/menu/misc_page.cpp,148
 Misc/Overlay,Interface,Language,select,misc.language,0: English,0,1,Options English=0; Русский=1,src/ui/menu/misc_page.cpp,163
-Misc/Overlay,Interface,DPI Scale,select,misc.menu_scale,1.00 (100%),0.5,1.5,"Options 50%, 75%, 100%, 125%, 150%; stored as 0.50, 0.75, 1.00, 1.25, 1.50",src/ui/menu/misc_page.cpp,171
+Misc/Overlay,Interface,Menu Size,select,misc.menu_scale,1.00 (100%),0.5,1.5,"Options 50%, 75%, 100%, 125%, 150%; stored as 0.50, 0.75, 1.00, 1.25, 1.50",src/ui/menu/misc_page.cpp,171
 Misc/Overlay,Interface Colors / Typography,Primary Text,color,misc.palette.text,"199,199,199,255",0,255,Interface Colors popup; RGBA channels,src/ui/menu/misc_page.cpp,179
 Misc/Overlay,Interface Colors / Typography,Muted Text,color,misc.palette.muted_text,"128,128,130,255",0,255,Interface Colors popup; RGBA channels,src/ui/menu/misc_page.cpp,180
 Misc/Overlay,Interface Colors / Surfaces,Menu Background,color,misc.palette.background,"13,13,13,255",0,255,Interface Colors popup; RGBA channels,src/ui/menu/misc_page.cpp,185

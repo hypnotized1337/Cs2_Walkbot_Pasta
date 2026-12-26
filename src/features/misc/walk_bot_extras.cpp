@@ -1,6 +1,7 @@
 #include <stdafx.hpp>
 #include <features/misc/walk_bot_detail.hpp>
 #include <features/misc/misc.hpp>
+#include <features/misc/gun_record.hpp>
 #include <features/misc/match_flow.hpp>
 #include <features/misc/match_flow_logic.hpp>
 #include <config/misc.hpp>
@@ -26,7 +27,6 @@ using namespace walk_detail;
 
 namespace
 {
-constexpr float k_reload_seconds = 2.6f; // most rifles and pistols; the check adds its own margin
 constexpr float k_eye = 64.0f;
 
 [[nodiscard]] std::filesystem::path recordings_folder(const std::string& map, const int team)
@@ -52,12 +52,18 @@ std::string walk_detail::current_map()
 
 // Reason codes (journal walkbot.idle): 1 no navigation mesh, 2 game not focused or a Vesta/chat input open, 3 local
 // pawn not readable, 4 movement owned by a grenade throw or the buy menu, 5 no route from here, 6 a game menu or
-// screen is open, 7 the player moves on their own, 8 recording, 9 fighting an enemy in sight.
+// screen is open, 7 the player moves on their own, 8 recording, 9 fighting an enemy in sight,
+// 10 freeze time.
 void walk_bot_t::note_idle(const std::uint32_t reason)
 {
-    if (m_idle_note.allow())
-        diagnostics::emit(diagnostics::event::walkbot_idle, diagnostics::severity::information,
-                          diagnostics::code_domain::mode, reason);
+    // The same reason again only once a minute: standing in a menu used to fill the journal.
+    const auto now = clock::now();
+    if ((reason == m_idle_reason && now - m_idle_noted_at < std::chrono::minutes(1)) || !m_idle_note.allow())
+        return;
+    m_idle_reason = reason;
+    m_idle_noted_at = now;
+    diagnostics::emit(diagnostics::event::walkbot_idle, diagnostics::severity::information,
+                      diagnostics::code_domain::mode, reason);
 }
 
 namespace
@@ -122,6 +128,7 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
             if (player.buy_menu_open)
             {
                 m_buy_waiting_menu = false;
+                m_buy_opened = true;
                 m_next_buy_key = now + std::chrono::milliseconds(std::uniform_int_distribution<int>(
                                            m_buy_deathmatch ? 110 : 180, m_buy_deathmatch ? 170 : 280)(m_random));
             }
@@ -131,6 +138,9 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
             {
                 m_buy_queue.clear(); // the menu never opened: typing digits into the game would switch weapons
                 m_buy_waiting_menu = false;
+                // A key lost in the round change: once more, not for ever.
+                m_buy_again = !m_buy_deathmatch && m_buy_tries < 2;
+                m_buy_retry_at = now + std::chrono::milliseconds(1500);
                 return;
             }
         }
@@ -147,6 +157,22 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
         }
         m_next_buy_key = now + std::chrono::milliseconds(std::uniform_int_distribution<int>(
                                    m_buy_deathmatch ? 90 : 140, m_buy_deathmatch ? 150 : 240)(m_random));
+        return;
+    }
+    // Nothing walks while the buy menu is open. If the closing key was lost, or the sequence was cut off, close it.
+    if (m_buy_opened)
+    {
+        if (!player.buy_menu_open || m_buy_closes >= 3)
+        {
+            m_buy_opened = false;
+            m_buy_closes = 0;
+        }
+        else if (!m_tapped_key && now - m_next_buy_key > std::chrono::milliseconds(600))
+        {
+            ++m_buy_closes;
+            m_next_buy_key = now;
+            tap_key(static_cast<std::uint16_t>(std::clamp(snapshot->general.m_game_controls.buy_menu, 1, 255)));
+        }
         return;
     }
     if (!cfg.auto_buy)
@@ -176,8 +202,11 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
         if (!player.in_buy_zone || now - m_spawned_at < std::chrono::milliseconds(500))
             return;
         const auto round = read_game_rules().rounds;
-        if (m_bought_round == round && m_bought_life_round == m_life)
+        const bool same = m_bought_round == round && m_bought_life_round == m_life;
+        if (same && (!m_buy_again || now < m_buy_retry_at))
             return;
+        m_buy_tries = same ? m_buy_tries + 1 : 1;
+        m_buy_again = false;
         m_bought_round = round;
         m_bought_life_round = m_life; // once per round, and per life within it (warmup respawns)
     }
@@ -203,7 +232,10 @@ void walk_bot_t::auto_buy(const player_state& player, const clock::time_point no
     // The player (or a previous round) already has the menu open: pressing the menu key first would close it and the
     // item digits would go to the game as weapon switches. Keep only the codes and the closing key.
     if (player.buy_menu_open && !m_buy_queue.empty() && m_buy_queue.front() == menu_key)
+    {
         m_buy_queue.erase(m_buy_queue.begin());
+        m_buy_opened = true;
+    }
     m_buy_deathmatch = deathmatch;
     m_buy_waiting_menu = false;
     m_buy_first_key = {};
@@ -221,7 +253,8 @@ void walk_bot_t::auto_reload(const player_state& player, const path* route, cons
     if (!snapshot->general.m_walk_bot.auto_reload || now < m_next_reload_check || now < m_reload_cooldown)
         return;
     m_next_reload_check = now + std::chrono::milliseconds(200);
-    if (!game::rules::is_firearm(game::local_player().weapon_type()))
+    const auto type = game::local_player().weapon_type();
+    if (!game::rules::is_firearm(type))
         return; // knife, grenades, the bomb, the taser...
     const auto weapon = game::local_player().weapon();
     const auto data = game::local_player().weapon_vdata();
@@ -230,7 +263,10 @@ void walk_bot_t::auto_reload(const player_state& player, const path* route, cons
     const auto& process = game::bound_memory().process;
     const auto clip = process.load<std::int32_t>(weapon + SCHEMA("C_BasePlayerWeapon", "m_iClip1"_id));
     const auto max_clip = process.load<std::int32_t>(data + SCHEMA("CBasePlayerWeaponVData", "m_iMaxClip1"_id));
-    if (!walk_logic::wants_reload(clip, max_clip))
+    const auto guns = gun_record().read();
+    const auto held = std::ranges::find(guns, weapon, &walk_logic::carried_gun::id);
+    if (!walk_logic::wants_reload(clip, max_clip, held != guns.end() ? held->reserve : -1) ||
+        (held != guns.end() && held->reloading))
         return;
     if (recent(features::aimbot::aim().view_engaged_ticks(), now, std::chrono::milliseconds(600)))
         return; // in a fight
@@ -255,7 +291,9 @@ void walk_bot_t::auto_reload(const player_state& player, const path* route, cons
             return a.distance(b) < 1500.0f; // no geometry: only distance protects
         return !world.trace_ray(a, b).hit;
     };
-    if (!walk_logic::reload_window_safe(own_eye, threats, k_reload_seconds + 0.4f, visible))
+    // An empty gun has nothing to lose: walking on with it is worse than any reload.
+    if (clip > 0 &&
+        !walk_logic::reload_window_safe(own_eye, threats, walk_logic::reload_seconds(type), visible))
         return;
     tap_key(static_cast<std::uint16_t>(std::clamp(snapshot->general.m_game_controls.reload, 1, 255)));
     m_reload_cooldown = now + std::chrono::milliseconds(3500);

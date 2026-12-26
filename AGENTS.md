@@ -34,7 +34,9 @@ PowerShell:
 
 - Use `-m`, not `/m`, in Git Bash: MSYS rewrites `/m` to `M:/`.
 - Close `pasta.exe` before linking. If the link fails with `LNK1168`, the old process still owns `build/bin/pasta.exe`.
-- Output: `build/bin/pasta.exe` (plus `pasta.pdb`). Build artifacts are ignored.
+- Output: the Debug tree writes `build/bin/pasta_debug.exe`, the optimised tree (`build/release-local`, made by `dev.sh`)
+  writes `build/bin/pasta.exe`. Give the user only `pasta.exe`: Debug code is 7 to 22 times slower and costs the game
+  more than half of its frame rate. Build artifacts are ignored.
 - `pasta_loader` is a separate launcher target: `build/bin/pasta_loader.exe` requests administrator rights, checks the
   public GitHub release feed against `%USERPROFILE%\Documents\PASTA\version.txt`, downloads a missing or newer
   `pasta.exe` into that folder with a progress page, then opens **Load** to start Steam/CS2, wait for the game
@@ -75,7 +77,8 @@ PowerShell:
 Workers are started in `src/app/runtime_session.cpp`; the loops are in `src/app/workers.cpp`:
 
 - game state: 64 Hz; owns map/match transitions and calls `walk_bot().request_reset()`.
-- movement: 1 ms active / 4 ms idle; runs auto-stop and `walk_bot().tick()`.
+- movement: 1 ms active / 4 ms idle; runs auto-stop, and `walk_bot().tick()` about every 4 ms. Keep it at that: each
+  tick traces walls and reads the game for every enemy.
 - combat: 250 Hz; aim and ballistics.
 - seed trigger; render thread (overlay); diagnostics.
 
@@ -126,21 +129,41 @@ Walk-bot invariants:
 
 ## Recurring tasks
 
-Git Bash, from the repository root, with `CMAKE` set as under Build.
+`tools/dev/dev.sh` (Git Bash) runs the usual steps. Use it instead of typing the CMake lines again.
 
-**Build and check a change.** Look for a running copy first (`tasklist | grep -i pasta`). Never kill it: ask the user to
-close it.
+| Command | What it does |
+| --- | --- |
+| `tools/dev/dev.sh check` | Debug build and `pasta_checks`, then the optimised `build/bin/pasta.exe`. After every change. |
+| `tools/dev/dev.sh menu [folder]` | Draws every tab of the menu and three overview sheets. Look at the sheets after a menu change. |
+| `tools/dev/dev.sh images` | Redraws the README's menu images. |
+| `tools/dev/dev.sh release-build` | Release build of both programs. Once before a release. |
+| `tools/dev/dev.sh finish` | After the user approved a push to `main`: waits for the release, downloads it like the loader, compares checksums, brings `auto-pistol` level. |
 
-```bash
-"$CMAKE" --build build/debug --config Debug --target vesta pasta_checks -- -m -v:m 2>&1 | grep -E "error|warning C|->"
-./build/bin/pasta_checks.exe | grep -E "FAIL|failed"
-```
+`tools/dev/edit.py` has `edit`, `cut` and `drop_lines` for scripted edits of several files: each match must be unique and
+line endings are kept.
+
+**Remember what is going on.**
+
+- `.github/release-notes/<next version>.md` is the list of what changed since the last release. Read it at the start of a
+  session and when the user asks what is new; nobody has to remember it.
+- `docs/OPEN.md` lists what is undecided or not yet tried in the game. Read it together with the notes, add to it when a
+  turn ends with such a point, and remove a point once the user has settled it. It is kept apart because the loader shows
+  the release notes to everybody.
+
+**A change from start to end.**
+
+1. Read the code that decides the behaviour before changing it, also when the user names the cause.
+2. Change it, with its check, tips, Russian label and docs in the same go.
+3. `dev.sh check`. For a menu change also `dev.sh menu`, and look at the sheets.
+4. When `check` says `NOT UPDATED`, PASTA is running. Never kill it: ask the user to close it with End, then run it again.
+5. Add a line to the release notes of the next version if the user would notice the change.
+6. Say what was checked and what only the game can show. Commit, push and publish only when the user says so.
+
+**Checks.**
 
 - `tools/checks/main.cpp` holds the checks. Put decisions in pure code (`walk_bot_logic.hpp`) so they can be checked
   there; add a check with every new decision and config field.
 - A new `.cpp` file must be listed in `CMakeLists.txt`.
-- Before a release also build Release once (`--preset release` uses VS 2022; locally configure another folder with the
-  VS 18 generator). Both trees write to `build/bin`, so build Debug last.
 
 **Add a setting.** All of these, or it is half done:
 
@@ -149,11 +172,16 @@ close it.
 3. Row on the page in `src/ui/menu/`, with the same range as the clamp. Update the card's or popup's row count.
 4. Tooltip: `k_walk_tips` in `walk_bot_page.cpp` plus the same line in `docs/ui_remake/walkbot_tooltips.md`, or
    `page_tips.cpp` for the other pages.
-5. Russian label in `src/render/text/localization.cpp`.
+5. Russian label in `src/render/text/localization.cpp` and the tooltip's Russian text in `tooltips_ru.inc` next to it;
+   `pasta_checks` lists what is missing.
 6. Decide whether the walk bot presets own it (`src/config/walk_presets.hpp`: `with_preset` and `current_preset`).
 7. Save and load check in `tools/checks/main.cpp`.
 8. If it needs a game value, check that the value is really read: some are only read while another feature is on
    (`src/game/state/local.cpp`).
+
+**Rows that depend on a switch.** Lock them with `locked_rows_scope` (`internal.hpp`) and a sentence that names the switch,
+so a row never looks active while it does nothing. Read the feature code first: some switches need another one on a
+different page (Auto Rejoin and Auto Disconnect need the walk bot).
 
 **Add walk bot state.** Reset it in `reset_state()`, and in the new-life block of `tick()` if it must not outlive a
 death. Every early `return` in `tick()` has to leave the movement keys and `g_walk_autofire` in a known state.
@@ -175,16 +203,18 @@ Loader previews: `idle`, `idle-new`, `idle-notes`, `idle-warn`, `checking`, `dow
 
 **Publish.** Only when the user says so.
 
+0. `dev.sh check` and `dev.sh release-build`.
 1. Write `.github/release-notes/<next version>.md`: short plain bullets under `###` headings. The loader shows them.
+   Compare it with `git diff` against the last release so nothing is missing, and go through `docs/OPEN.md` with the user.
 2. Update the README and its images. Give an image a new name when it changes a lot (browsers cache by name).
 3. Commit and push `main`. The workflow raises the patch version and publishes. A push of only README/docs, or a head
    commit with `[skip release]`, publishes nothing.
-4. Watch it with `gh run watch`, then `git pull --ff-only` for the version commit.
-5. Keep `auto-pistol` identical to `main`. Leave the `screenshot-tool` branch alone.
+4. `tools/dev/dev.sh finish`.
+5. Leave the `screenshot-tool` branch alone.
 
 ## Verification
 
 - Incremental Debug build: the command above. A change to `src/stdafx.hpp` triggers a full PCH rebuild.
-- If the game is running, the link fails with `LNK1168`; close it first.
+- If PASTA is running, the link of `pasta.exe` fails with `LNK1168`; the user has to close it first.
 - For runtime issues, capture `%TEMP%\vesta\logs`, the relevant live config, and the map/scenario.
 - The agent cannot see the game or overlay. Ask for a screenshot or a short clip for visual issues.

@@ -10,6 +10,8 @@ It builds the tool and the loader, writes the images, and lists any image the RE
 Use `-Preset debug` with Visual Studio 2022, `-SkipBuild` to capture again without building, and `-Output <folder>` to
 write somewhere else.
 
+To look over every tab after a menu change, without touching the README images, use `tools/dev/dev.sh menu`.
+
 ## How it works
 
 - `tools/screenshots/main.cpp` links PASTA's own compiled objects and draws the real menu and overlay panels offscreen,

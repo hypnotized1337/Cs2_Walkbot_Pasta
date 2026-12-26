@@ -47,6 +47,19 @@ struct combat_profile
         int walls{wall_policy::penetration};
     };
 
+    // Which enemy goes first when there are several. The rules themselves: walk_logic::fight_score.
+    struct target_choice
+    {
+        enum type : int
+        {
+            crosshair = 0,
+            health,
+            looking,
+            distance,
+            count
+        };
+    };
+
     struct humanizer_settings
     {
         float wind{0.8f};
@@ -165,6 +178,7 @@ struct combat_profile
         float min_damage{65.0f};
         bool lethal_only{true};
         int hitbox_parts{aim_part::all}; // multi-select body parts (was head_only)
+        int target_choice{target_choice::crosshair};
         bool multipoint{true};           // aim at safe registering points, not raw bone center
         bool visible_only{true};         // legacy view; wall behaviour is resolved into checks.walls
         bool draw_fov{true};
@@ -228,6 +242,7 @@ struct combat_profile
         int aimbot_min_damage_override_key{0x05};
         bool aimbot_lethal_only{true};
         int aimbot_hitbox_parts{aim_part::all};
+        int aimbot_target_choice{target_choice::crosshair};
         bool aimbot_multipoint{true};
         bool aimbot_visible_only{true};
         bool aimbot_draw_fov{true};
@@ -281,6 +296,7 @@ struct combat_profile
         float aimbot_min_damage{65.0f};
         bool aimbot_lethal_only{true};
         int aimbot_hitbox_parts{aim_part::all};
+        int aimbot_target_choice{target_choice::crosshair};
         bool aimbot_multipoint{true};
         bool aimbot_visible_only{true};
         bool aimbot_predictive{false};

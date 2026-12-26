@@ -685,11 +685,11 @@ void walk_bot_t::press_towards(const foundation::vec3& direction, const float vi
     const auto along = wish.dot(forward);
     const auto across = wish.dot(right);
     // Eight directions: a key is held when the wish has more than ~22.5 degrees of its axis.
-    constexpr float k_axis = 0.38f;
-    (void)set_control(m_forward, along > k_axis);
-    (void)set_control(m_back, along < -k_axis);
-    (void)set_control(m_right, across > k_axis);
-    (void)set_control(m_left, across < -k_axis);
+    using walk_logic::holds_axis;
+    (void)set_control(m_forward, holds_axis(along, m_forward.pressed, m_relaxed));
+    (void)set_control(m_back, holds_axis(-along, m_back.pressed, m_relaxed));
+    (void)set_control(m_right, holds_axis(across, m_right.pressed, m_relaxed));
+    (void)set_control(m_left, holds_axis(-across, m_left.pressed, m_relaxed));
 }
 
 bool walk_bot_t::set_control(owned_control& control, const bool pressed)
@@ -809,8 +809,7 @@ void walk_bot_t::reset_state()
         m_knife_watch.clear();
     }
     m_knife_attack = {};
-    m_rear_target = 0;
-    m_rear_next_switch = {};
+    m_knife_threat_until = {};
     m_draw_next = {};
     m_draw_attempts = 0;
     m_player_until = {};
@@ -821,6 +820,12 @@ void walk_bot_t::reset_state()
     m_jump_attempts = 0;
     m_left_ground = false;
     m_banned.clear();
+    m_flames.clear();
+    m_fire_way = {};
+    m_next_fire_way = {};
+    m_leaving_fire_at.store(0, std::memory_order_release);
+    m_next_fire_plan = {};
+    m_fire_replan = false;
     m_used_doors.clear();
     m_ignored_obstacles.clear();
     m_blocked_by = 0;
@@ -854,6 +859,8 @@ void walk_bot_t::reset_state()
     m_recent.clear();
     m_unreachable.clear();
     m_hunt_target = 0;
+    m_hunt_skip = 0;
+    m_hunt_skip_until = {};
     m_hunt_planned_at = {};
     m_next_hunt_plan = {};
     m_next_plan = {};
@@ -875,6 +882,11 @@ void walk_bot_t::reset_state()
     m_buy_deathmatch = false;
     m_buy_waiting_menu = false;
     m_buy_first_key = {};
+    m_buy_opened = false;
+    m_buy_closes = 0;
+    m_buy_again = false;
+    m_buy_tries = 0;
+    m_buy_retry_at = {};
 
     m_record_key_was_down = true; // require a fresh press, even if the key was held through the reset
     m_recording = {};
@@ -897,6 +909,10 @@ void walk_bot_t::reset_state()
         m_prediction_frame = {};
     }
     m_recoil_follow.reset();
+    m_smooth_hand.reset();
+    m_fought = false;
+    m_pause_until = {};
+    m_pause_look = false;
     m_fight_react_target = 0;
     m_fight_react_until = {};
     m_react_until = {};

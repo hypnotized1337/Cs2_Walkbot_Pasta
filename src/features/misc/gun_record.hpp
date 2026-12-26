@@ -16,11 +16,15 @@ class gun_record_t
 {
 public:
     [[nodiscard]] std::vector<walk_logic::carried_gun> read();
+    // Whether a health shot is carried. True when the inventory cannot be read: trying the key is the old way to know.
+    [[nodiscard]] bool may_have_health_shot();
 
 private:
     std::mutex m_mutex{};
     std::vector<walk_logic::carried_gun> m_guns{};
     std::uintptr_t m_pawn{};
+    bool m_known{};
+    bool m_health_shot{};
     std::chrono::steady_clock::time_point m_read_at{};
 };
 

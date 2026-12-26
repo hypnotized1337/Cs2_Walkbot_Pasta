@@ -22,6 +22,16 @@ using namespace ui::menu::detail;
 
 namespace
 {
+// The rows under a tab's main switch, while that switch is off.
+[[nodiscard]] locked_rows_scope rows_of(const bool enabled, const char* reason)
+{
+    return {!enabled, ui::menu::tips::visuals, reason};
+}
+using ui::menu::tips::k_bomb_off;
+using ui::menu::tips::k_crosshair_off;
+using ui::menu::tips::k_items_off;
+using ui::menu::tips::k_projectiles_off;
+
 void draw_players_tab()
 {
     auto& p = config::visual_settings.m_player;
@@ -188,6 +198,7 @@ void draw_items_tab()
          [&]
          {
              toggle_row("Enable Item ESP", p.enabled);
+             const auto rows = rows_of(p.enabled, k_items_off);
              slider_row("Max Distance", p.max_distance, 5.0f, 150.0f, "", 1.0f);
              toggle_color_row("Show Icon", p.m_icon.enabled, p.m_icon.color);
              // Distinct from the player row's "Show Name": one is a nickname, the
@@ -197,6 +208,7 @@ void draw_items_tab()
     card("item_filters", "FILTERS", 6,
          [&]
          {
+             const auto rows = rows_of(p.enabled, k_items_off);
              toggle_row("Rifles", p.m_filters.rifles);
              toggle_row("SMGs", p.m_filters.smgs);
              toggle_row("Snipers", p.m_filters.snipers);
@@ -213,6 +225,7 @@ void draw_projectiles_tab()
          [&]
          {
              toggle_row("Enable Projectiles", p.enabled);
+             const auto rows = rows_of(p.enabled, k_projectiles_off);
              static constexpr const char* display_modes[]{"Indicator", "Text Only"};
              select_row("Display Mode", p.display_mode, display_modes);
              toggle_row(p.display_mode == config::visual_profile::projectile::text_only ? "Show Text" : "Show Icon",
@@ -225,6 +238,7 @@ void draw_projectiles_tab()
     card("projectile_colors", "COLORS", 5,
          [&]
          {
+             const auto rows = rows_of(p.enabled, k_projectiles_off);
              color_row("HE Grenade", p.color_he);
              color_row("Flashbang", p.color_flash);
              color_row("Smoke", p.color_smoke);
@@ -234,6 +248,7 @@ void draw_projectiles_tab()
     card("projectile_indicator", "INDICATOR", 3,
          [&]
          {
+             const auto rows = rows_of(p.enabled, k_projectiles_off);
              color_row("Timer Full", p.timer_high_color);
              color_row("Timer Low", p.timer_low_color);
              color_row("Indicator Background", p.indicator_background);
@@ -241,6 +256,7 @@ void draw_projectiles_tab()
     card("projectile_inferno", "INFERNO GRADIENT", 2,
          [&]
          {
+             const auto rows = rows_of(p.enabled, k_projectiles_off);
              slider_row("Gradient Width", p.inferno_gradient_width, 8.0f, 80.0f, " px", 1.0f);
              slider_row("Gradient Opacity", p.inferno_gradient_opacity, 0.0f, 100.0f, "%", 1.0f);
          });
@@ -253,6 +269,7 @@ void draw_bomb_tab()
          [&]
          {
              toggle_row("Enable Bomb ESP", p.enabled);
+             const auto rows = rows_of(p.enabled, k_bomb_off);
              static constexpr const char* display_modes[]{"Indicator", "Text Only"};
              select_row("Display Mode", p.display_mode, display_modes);
              toggle_color_row("Show Carrier", p.show_active_bomb, p.active_bomb_color);
@@ -271,9 +288,10 @@ void draw_bomb_tab()
                                   color_row("Panel Background", p.panel_background);
                               });
          });
-    card("bomb_safe_zone", "SAFE ZONE (BAKED)", 1,
+    card("bomb_safe_zone", "SAFE ZONE", 1,
          [&]
          {
+             const auto rows = rows_of(p.enabled, k_bomb_off);
              toggle_popup_row("Safe Zone Contour", p.show_safe_zone, 4,
                               [&]
                               {
@@ -475,6 +493,7 @@ void draw_crosshair_tab()
          [&]
          {
              toggle_row("Enable Crosshair", p.enabled);
+             const auto rows = rows_of(p.enabled, k_crosshair_off);
              toggle_row("Draw Dot", p.dot);
              toggle_popup_row("Draw Lines", p.lines, 3,
                               [&]
@@ -488,6 +507,7 @@ void draw_crosshair_tab()
     card("crosshair_colors", "COLORS", 3,
          [&]
          {
+             const auto rows = rows_of(p.enabled, k_crosshair_off);
              toggle_popup_row("Draw Outline", p.outline, 2,
                               [&]
                               {

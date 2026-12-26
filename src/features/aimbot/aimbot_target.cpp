@@ -2,6 +2,7 @@
 #include <diagnostics/performance.hpp>
 #include <simulation/collision.hpp>
 #include <features/aimbot/aimbot_internal.hpp>
+#include <features/misc/walk_bot_logic.hpp>
 
 namespace features::aimbot
 {
@@ -13,6 +14,9 @@ aimbot_t::target aimbot_t::choose_target(const foundation::vec3& eye_pos, const 
     target selected{};
     selected.fov = std::numeric_limits<float>::max();
     auto best_score = selected.fov;
+    using features::misc::walk_logic::target_choice;
+    const auto choice = static_cast<target_choice>(config.aimbot.target_choice);
+    const auto game_time = game::local_player().game_time();
 
     for (const auto& player : players)
     {
@@ -34,7 +38,20 @@ aimbot_t::target aimbot_t::choose_target(const foundation::vec3& eye_pos, const 
         const auto candidate_limit = selection_fov(config.aimbot, eye_pos, candidate.aim_point);
         const auto sticky = config.aimbot.multipoint &&
                             sticky_aim_point(player.pawn, candidate.bone, candidate.aim_offset);
-        const auto score = detail::selection_cost(candidate.fov, player.pawn == m_aim_pawn, sticky);
+        const auto held = player.pawn == m_aim_pawn;
+        auto score = detail::selection_cost(candidate.fov, held, sticky);
+        if (choice != target_choice::crosshair)
+        {
+            const auto their_eye = player.origin + foundation::vec3{0.0f, 0.0f, player.is_ducked ? 46.0f : 64.0f};
+            const auto since_shot = game_time - player.last_fired_time;
+            score = features::misc::walk_logic::fight_score(
+                choice, {.angle = candidate.fov,
+                         .distance = eye_pos.distance(player.origin),
+                         .health = player.health,
+                         .their_angle = foundation::angular_distance(player.eye_angles, their_eye, eye_pos),
+                         .just_fired = player.last_fired_time > 0.0f && since_shot >= 0.0f && since_shot < 1.0f,
+                         .current = held});
+        }
         if ((!enforce_fov || candidate.fov <= candidate_limit) && score <= best_score)
         {
             best_score = score;

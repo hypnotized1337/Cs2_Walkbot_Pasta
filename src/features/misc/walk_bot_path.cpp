@@ -359,7 +359,7 @@ void walk_bot_t::reset_route()
 }
 
 bool walk_bot_t::plan_to(const simulation::nav_graph& graph, const player_state& player, const std::uint32_t goal_area,
-                         const foundation::vec3& goal_point, const bool require_direct)
+                         const foundation::vec3& goal_point, const bool require_direct, const bool keep_character)
 {
     const auto start = graph.locate(player.origin);
     if (start < 0)
@@ -368,15 +368,19 @@ bool walk_bot_t::plan_to(const simulation::nav_graph& graph, const player_state&
     { return !m_banned.contains({from, to}); };
     // A new character for every plan: areas cost up to 45% more at random (a different but still sensible way through),
     // a lane in wide passages and a corner width.
-    vary_route();
+    if (!keep_character)
+        vary_route();
     const auto seed = m_route_seed;
-    const auto weight = [seed](const std::uint32_t area)
+    // Burning floor counts eight times: a detour is worth about as much as waiting for the fire to go out.
+    const auto burning = burning_areas(graph);
+    const auto weight = [seed, &burning](const std::uint32_t area)
     {
         auto h = (area + 1u) * 0x9E3779B1u ^ seed;
         h ^= h >> 15;
         h *= 0x2C1B3C6Du;
         h ^= h >> 12;
-        return 1.0f + 0.45f * static_cast<float>(h & 0xffffu) / 65535.0f;
+        const auto liking = 1.0f + 0.45f * static_cast<float>(h & 0xffffu) / 65535.0f;
+        return area < burning.size() && burning[area] ? liking * 8.0f : liking;
     };
     const auto steps =
         graph.route(static_cast<std::uint32_t>(start), goal_area, goal_point, true, true, allowed, weight);
@@ -435,7 +439,7 @@ bool walk_bot_t::plan_random(const simulation::nav_graph& graph, const player_st
             // The cheap test first: most samples are too near, too far or already visited, and need no rays.
             const auto score = walk_logic::destination_score(player.origin, m_heading, area.center, recent,
                                                              noise(m_random), rules);
-            if (!score)
+            if (!score || walk_logic::fire_distance(area.center, m_flames) < walk_logic::k_fire_clear)
                 continue;
             if (const auto& world = simulation::collision(); world.valid())
             {
@@ -481,7 +485,8 @@ bool walk_bot_t::plan_hunt(const simulation::nav_graph& graph, const player_stat
         for (const auto& other : *players)
         {
             if (other.health <= 0 || !other.pawn || other.pawn == player.pawn ||
-                !game::local_player().is_enemy(other.team))
+                !game::local_player().is_enemy(other.team) ||
+                (other.pawn == m_hunt_skip && now < m_hunt_skip_until))
                 continue;
             candidates.push_back({other.pawn, other.origin.distance(player.origin)});
             positions.emplace_back(other.pawn, other.origin);
@@ -512,9 +517,21 @@ bool walk_bot_t::plan_hunt(const simulation::nav_graph& graph, const player_stat
     const auto area = graph.locate(where, 160.0f);
     if (area < 0)
         return current != nullptr;
+    // The same enemy moved on: keep the lane and the liking for certain areas, or every update can pick another way
+    // round and turn the bot back.
+    const bool same_chase = target == m_hunt_target && current != nullptr;
     m_hunt_target = target;
     m_hunt_planned_at = where;
-    return plan_to(graph, player, static_cast<std::uint32_t>(area), where, false);
+    if (plan_to(graph, player, static_cast<std::uint32_t>(area), where, false, same_chase))
+        return true;
+    // Standing off the mesh is the player's own trouble; otherwise this enemy cannot be reached. Try the next one.
+    if (graph.locate(player.origin) >= 0)
+    {
+        m_hunt_skip = target;
+        m_hunt_skip_until = now + std::chrono::seconds(8);
+        m_hunt_target = 0;
+    }
+    return current != nullptr;
 }
 
 // A recorded route for this map and team, chosen at random: walk over the mesh to it, then follow it point by point

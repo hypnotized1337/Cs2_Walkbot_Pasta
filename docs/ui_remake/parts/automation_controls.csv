@@ -11,6 +11,8 @@ Walkbot,COMBAT,Smoothing,slider,misc.m_walk_bot.aim_smoothing,20,0,100,Own Aim p
 Walkbot,COMBAT,Jitter,slider,misc.m_walk_bot.aim_jitter,0.08,0.0,1.5,Own Aim popup; step 0.05,src/ui/menu/walk_bot_page.cpp,64
 Walkbot,COMBAT,Reaction Time (ms),slider,misc.m_walk_bot.aim_reaction_ms,100,0,500,Own Aim popup,src/ui/menu/walk_bot_page.cpp,65
 Walkbot,COMBAT,Body If Lethal,toggle,misc.m_walk_bot.aim_body_lethal,true,,,Own Aim popup,src/ui/menu/walk_bot_page.cpp,66
+Walkbot,COMBAT,Prefer Body Aim,toggle,misc.m_walk_bot.aim_prefer_body,false,,,Own Aim popup,src/ui/menu/walk_bot_page.cpp,66
+Walkbot,COMBAT,Avoid One Taps,toggle,misc.m_walk_bot.aim_avoid_one_tap,false,,,Own Aim popup,src/ui/menu/walk_bot_page.cpp,66
 Walkbot,COMBAT,Hitboxes,multiselect,misc.m_walk_bot.aim_hitboxes,"1: Head; bitmask options Head=1, Body=2, Arms=4, Legs=8",,,Own Aim popup,src/ui/menu/walk_bot_page.cpp;src/ui/menu/widgets.cpp,67;359-368
 Walkbot,COMBAT,Multi-Point,toggle+settings popup,misc.m_walk_bot.aim_multipoint,false,,,Own Aim popup,src/ui/menu/walk_bot_page.cpp;src/ui/menu/combat_widgets.cpp,68;135-152
 Walkbot,COMBAT,Performance,select,misc.m_walk_bot.aim_multipoint_config.performance,0: High Performance (selected default); 1: Medium; 2: Low,0,2,Multi-Point popup,src/ui/menu/combat_widgets.cpp,140-145
@@ -23,12 +25,6 @@ Walkbot,COMBAT,Limbs Scale,slider,misc.m_walk_bot.aim_multipoint_config.limb_sca
 Walkbot,COMBAT,Autofire (Triggerbot Settings),toggle,misc.m_walk_bot.autofire,true,,,,src/ui/menu/walk_bot_page.cpp,71
 Walkbot,COMBAT,Spray Mode,toggle+settings popup,misc.m_walk_bot.autofire_spray,false,,,,src/ui/menu/walk_bot_page.cpp,72-73
 Walkbot,COMBAT,Spray Log (CSV),toggle,misc.m_walk_bot.spray_log,false,,,Spray Mode popup,src/ui/menu/walk_bot_page.cpp,73
-Walkbot,COMBAT,Rear Defense,toggle+settings popup,misc.m_walk_bot.rear_defense,false,,,step 25,src/ui/menu/walk_bot_page.cpp,74-75
-Walkbot,COMBAT,Distance,slider,misc.m_walk_bot.rear_defense_distance,600.0,100.0,1500.0,Rear Defense popup; step 25,src/ui/menu/walk_bot_page.cpp,78
-Walkbot,COMBAT,Rear FOV,slider,misc.m_walk_bot.rear_defense_fov,120.0,40.0,180.0,Rear Defense popup; step 5; step 5,src/ui/menu/walk_bot_page.cpp,79
-Walkbot,COMBAT,Smoothing,slider,misc.m_walk_bot.rear_defense_smoothing,10,0,100,Rear Defense popup,src/ui/menu/walk_bot_page.cpp,80
-Walkbot,COMBAT,Hitboxes,multiselect,misc.m_walk_bot.rear_defense_hitboxes,"3: Head + Body; bitmask options Head=1, Body=2, Arms=4, Legs=8",,,Rear Defense popup,src/ui/menu/walk_bot_page.cpp;src/ui/menu/widgets.cpp,81;359-368
-Walkbot,COMBAT,Weapon,select,misc.m_walk_bot.rear_defense_weapon,0: Primary (selected default); 1: Knife,0,1,Rear Defense popup,src/ui/menu/walk_bot_page.cpp,82-83
 Walkbot,COMBAT,React To Hits,toggle,misc.m_walk_bot.react_to_hits,true,,,,src/ui/menu/walk_bot_page.cpp,85
 Walkbot,ROUTE DISPLAY,Show Route,toggle+settings popup,misc.m_walk_bot.show_path,true,,,,src/ui/menu/walk_bot_page.cpp,93-98
 Walkbot,ROUTE DISPLAY,Route Color,color,misc.m_walk_bot.path_color,"RGBA(120,170,255,220)",,,Show Route popup,src/ui/menu/walk_bot_page.cpp,96

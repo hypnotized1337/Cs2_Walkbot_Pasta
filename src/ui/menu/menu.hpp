@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <windows.h>
 
 #include <imgui.h>
@@ -16,6 +17,9 @@ namespace ui
 {
 // Replaces the Windows account name in the menu footer. Only the screenshot tool sets it, so no real name is published.
 inline const char* g_menu_user_name_override = nullptr;
+// The name in the menu footer and the watermark, and its first letter for when there is no picture.
+[[nodiscard]] const char* user_display_name();
+[[nodiscard]] std::string user_initial();
 
 class menu_t
 {

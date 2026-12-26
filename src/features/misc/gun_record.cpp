@@ -1,5 +1,6 @@
 #include <stdafx.hpp>
 #include <features/misc/gun_record.hpp>
+#include <features/misc/misc.hpp>
 #include <config/settings.hpp>
 #include <foundation/identity.hpp>
 #include <game/memory/bound_services.hpp>
@@ -14,8 +15,14 @@ namespace features::misc
 {
 namespace
 {
+struct inventory
+{
+    std::vector<walk_logic::carried_gun> guns{};
+    bool health_shot{};
+};
+
 // m_hMyWeapons is the inventory the game itself switches from. Empty when it cannot be read.
-[[nodiscard]] std::optional<std::vector<walk_logic::carried_gun>> read_inventory(const std::uintptr_t pawn)
+[[nodiscard]] std::optional<inventory> read_inventory(const std::uintptr_t pawn)
 {
     const auto& process = game::bound_memory().process;
     const auto services = process.load<std::uintptr_t>(pawn + SCHEMA("C_BasePlayerPawn", "m_pWeaponServices"_id));
@@ -29,7 +36,7 @@ namespace
         return std::nullopt;
 
     const auto reserve_offset = SCHEMA("C_BasePlayerWeapon", "m_pReserveAmmo"_id);
-    std::vector<walk_logic::carried_gun> guns{};
+    inventory result{};
     for (int i = 0; i < count; ++i)
     {
         const auto weapon = game::entity_index().lookup(held[static_cast<std::size_t>(i)]);
@@ -39,6 +46,7 @@ namespace
         if (!vdata)
             continue;
         const auto type = process.load<std::uint32_t>(vdata + SCHEMA("CCSWeaponBaseVData", "m_WeaponType"_id));
+        result.health_shot = result.health_shot || type == game::rules::healthshot;
         if (!game::rules::is_firearm(type))
             continue;
         walk_logic::carried_gun gun{};
@@ -51,9 +59,9 @@ namespace
         gun.reloading = process.load<bool>(weapon + SCHEMA("C_CSWeaponBase", "m_bInReload"_id));
         const auto rounds = reserve_offset > 0 ? process.load<std::int32_t>(weapon + reserve_offset) : -1;
         gun.reserve = rounds >= 0 && rounds < 1000 ? rounds : -1;
-        guns.push_back(gun);
+        result.guns.push_back(gun);
     }
-    return guns;
+    return result;
 }
 } // namespace
 
@@ -71,20 +79,33 @@ std::vector<walk_logic::carried_gun> gun_record_t::read()
     if (!pawn || pawn != m_pawn)
     {
         m_guns.clear();
+        m_known = false;
         m_read_at = {};
         m_pawn = pawn;
     }
     if (!pawn || now - m_read_at < std::chrono::milliseconds(4))
         return m_guns;
-    if (auto guns = read_inventory(pawn))
+    if (auto carried = read_inventory(pawn))
     {
-        m_guns = std::move(*guns);
+        m_guns = std::move(carried->guns);
+        m_health_shot = carried->health_shot;
+        m_known = true;
         m_read_at = now;
     }
     // A read that fails now and then keeps the last good one; for longer than that it says nothing any more.
     else if (now - m_read_at > std::chrono::milliseconds(500))
+    {
         m_guns.clear();
+        m_known = false;
+    }
     return m_guns;
+}
+
+bool gun_record_t::may_have_health_shot()
+{
+    (void)read();
+    std::scoped_lock lock(m_mutex);
+    return !m_known || m_health_shot;
 }
 
 gun_choice best_gun()
@@ -99,7 +120,7 @@ gun_choice best_gun()
         return static_cast<std::uint16_t>(cfg.enabled && bound > 6 && bound < 256 ? bound : main ? '1' : '2');
     };
     const auto guns = gun_record().read();
-    const auto* gun = walk_logic::choose_gun(guns, cfg.enabled && cfg.switch_back_ms > 0);
+    const auto* gun = walk_logic::choose_gun(guns, cfg.enabled && cfg.switch_back_ms > 0, auto_bonus().bonus_weapon());
     if (!gun)
         return {0, slot(true), true};
     return {gun->id, slot(gun->main), gun->main};

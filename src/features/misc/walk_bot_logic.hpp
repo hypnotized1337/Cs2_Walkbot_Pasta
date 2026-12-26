@@ -5,6 +5,7 @@
 // and Windows state so the tests can drive them directly.
 
 #include <foundation/math/vector.hpp>
+#include <game/state/constants.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -67,7 +68,7 @@ public:
     };
 
     // `punch` is the bullet-scale punch the game adds to the view (pitch, yaw).
-    result update(const foundation::vec2& punch, const float dt)
+    result update(const foundation::vec2& punch, const float dt, const float response = k_response)
     {
         if (!m_valid)
         {
@@ -79,7 +80,7 @@ public:
         m_left.y -= punch.y - m_last.y;
         m_last = punch;
         const auto pending = m_left;
-        const auto share = 1.0f - std::exp(-std::max(dt, 0.0f) / k_response);
+        const auto share = 1.0f - std::exp(-std::max(dt, 0.0f) / std::max(response, k_response));
         const foundation::vec2 step{m_left.x * share, m_left.y * share};
         m_left.x -= step.x;
         m_left.y -= step.y;
@@ -93,6 +94,87 @@ private:
     foundation::vec2 m_left{};
     bool m_valid{};
 };
+
+// The hand of Relaxed Walking: a critically damped spring. Its speed never jumps, it slows down before it arrives and does not swing
+// past, also when the point it goes to changes halfway.
+class smooth_hand
+{
+public:
+    // Degrees to move now. `response` is about how far, in seconds, the hand trails a moving point; `max_speed` is in
+    // degrees per second.
+    foundation::vec2 update(const foundation::vec2& error, const float response, const float max_speed, const float dt)
+    {
+        const auto omega = 2.0f / std::max(response, 0.02f);
+        const auto damping = 1.0f + 2.0f * omega * dt + omega * omega * dt * dt; // implicit step: stable at any dt
+        m_speed = {(m_speed.x + omega * omega * dt * error.x) / damping,
+                   (m_speed.y + omega * omega * dt * error.y) / damping};
+        if (const auto speed = std::hypot(m_speed.x, m_speed.y); speed > max_speed)
+            m_speed = {m_speed.x * max_speed / speed, m_speed.y * max_speed / speed};
+        return {m_speed.x * dt, m_speed.y * dt};
+    }
+    // The other hands report their speed, so a change between them has no jolt either.
+    void moving_at(const foundation::vec2& speed) noexcept { m_speed = speed; }
+    void reset() noexcept { m_speed = {}; }
+
+private:
+    foundation::vec2 m_speed{};
+};
+
+// A setting of 0..100 percent as 0..1, and nothing while its feature is off.
+[[nodiscard]] constexpr float strength(const bool on, const int percent) noexcept
+{
+    return on ? static_cast<float>(std::clamp(percent, 0, 100)) * 0.01f : 0.0f;
+}
+
+// How long the fight hand takes, in seconds, to close most of a small gap while it follows an enemy. `smoothing` is 0..1.
+[[nodiscard]] inline float follow_time(const float smoothing, const float speed) noexcept
+{
+    return (0.04f + 0.22f * std::clamp(smoothing, 0.0f, 1.0f)) / std::sqrt(std::clamp(speed, 0.4f, 2.5f));
+}
+
+// The hitboxes own aim may aim at and shoot on one enemy. Avoid One Taps takes the head away until the enemy is down to
+// half its health. With nothing but the head selected it stays: a bot that may not shoot at all just stands there.
+[[nodiscard]] constexpr int own_aim_parts(const int selected, const int head, const bool avoid_one_tap,
+                                          const int health) noexcept
+{
+    const auto rest = selected & ~head;
+    return avoid_one_tap && health > 50 && rest != 0 ? rest : selected;
+}
+
+// What the autofire may hit when the aimed part has yielded no shot for a while: anything allowed, except that Prefer
+// Body Aim does not turn a shot at the body into one at the head.
+[[nodiscard]] constexpr int fallback_parts(const int aimed, const int allowed, const int head,
+                                           const bool prefer_body) noexcept
+{
+    return aimed | (prefer_body ? allowed & ~head : allowed);
+}
+
+// Which body hitbox is aimed at first, lower first: the middle of the chest, then away from the head. Taking the one
+// nearest the crosshair instead meant the top of the chest, because the view rests at head height: with the head
+// switched off, half the bullets still went into it.
+[[nodiscard]] constexpr int body_rank(const int hitbox) noexcept
+{
+    switch (hitbox)
+    {
+        case 5:
+            return 0;
+        case 4:
+            return 1;
+        case 3:
+            return 2;
+        case 6:
+            return 3;
+        default:
+            return 4;
+    }
+}
+
+// Whether a movement key is down for a wish that has `along` of its axis. A key already down is kept a little longer when
+// relaxed, so a wish close to the limit does not tap it.
+[[nodiscard]] constexpr bool holds_axis(const float along, const bool down, const float relaxed) noexcept
+{
+    return along > (down ? 0.38f - 0.14f * relaxed : 0.38f);
+}
 
 // Where an enemy will be a few hundredths of a second from now, by the game's own movement rules: straight on with the
 // acceleration it is showing, never past the point where it would stop, and a falling arc in the air.
@@ -312,8 +394,13 @@ struct carried_gun
 // Only the magazine counts, since holstering cancels a reload. `returns` says that something goes back to the main
 // weapon later (Auto Weapon Switch); without that the pistol would stay for the rest of the life, so a main weapon that
 // can still be reloaded is taken at once.
-[[nodiscard]] inline const carried_gun* choose_gun(std::span<const carried_gun> guns, const bool returns) noexcept
+// `bonus` is the gun Auto Bonus Weapon picked up: it is the one to use for as long as its magazine lasts.
+[[nodiscard]] inline const carried_gun* choose_gun(std::span<const carried_gun> guns, const bool returns,
+                                                   const std::uintptr_t bonus = 0) noexcept
 {
+    if (const auto held = std::ranges::find(guns, bonus, &carried_gun::id);
+        bonus != 0 && held != guns.end() && well_loaded(*held))
+        return &*held;
     const carried_gun* main = nullptr;
     const carried_gun* pistol = nullptr;
     for (const auto& gun : guns)
@@ -333,17 +420,25 @@ struct carried_gun
 
 // Auto Weapon Switch: back from the pistol to the main weapon. Asked anew every tick from the live record, so a failed
 // try or a weapon change by another feature never makes it forget. An empty main weapon is fine: nobody is around, and
-// it only reloads in the hand.
+// it only reloads in the hand. A bonus weapon that still has rounds is no stand-in for the main weapon: it stays.
 [[nodiscard]] inline bool back_to_main(std::span<const carried_gun> guns, const std::uintptr_t in_hand,
                                        const std::chrono::milliseconds since_enemy,
                                        const std::chrono::milliseconds since_switch,
-                                       const std::chrono::milliseconds delay) noexcept
+                                       const std::chrono::milliseconds delay, const bool bonus_in_hand = false) noexcept
 {
     if (delay.count() <= 0 || since_enemy < std::chrono::milliseconds(150) || since_switch < delay)
         return false;
     const auto held = std::ranges::find(guns, in_hand, &carried_gun::id);
-    return held != guns.end() && !held->main &&
+    return held != guns.end() && !held->main && !(bonus_in_hand && has_rounds(*held)) &&
            std::ranges::any_of(guns, [](const auto& gun) { return gun.main && has_rounds(gun); });
+}
+
+// Whether the gun that came into the hand after a pickup tap is the bonus weapon. A gun that was not carried before is.
+// One that was carried already is the bonus weapon taken out again, which follows the key at once; later than that the
+// player changed guns.
+[[nodiscard]] inline bool bonus_pickup(const bool carried_before, const std::chrono::milliseconds since_key) noexcept
+{
+    return !carried_before || since_key <= std::chrono::milliseconds(250);
 }
 
 // Blinded by a flash. The game reports the white overlay as 0..255 (or 0..1); it goes blind late and sees again only
@@ -435,10 +530,164 @@ reload_window_safe(const std::function<foundation::vec3(float)>& own_eye_at, std
     return true;
 }
 
-// Whether the magazine is low enough to want a reload: under half, and not already full.
-[[nodiscard]] inline bool wants_reload(const int clip, const int max_clip) noexcept
+// Whether the magazine is low enough to want a reload: under half, with rounds left to put in (-1 when unknown).
+[[nodiscard]] inline bool wants_reload(const int clip, const int max_clip, const int reserve = -1) noexcept
 {
-    return max_clip > 1 && clip >= 0 && clip * 2 < max_clip;
+    return max_clip > 1 && clip >= 0 && clip * 2 < max_clip && reserve != 0;
+}
+
+// How long the hands are busy, by weapon class and on the long side: a machine gun is defenceless twice as long as a
+// rifle, and a check for less than the real time calls an unsafe reload safe.
+[[nodiscard]] constexpr float reload_seconds(const std::uint32_t type) noexcept
+{
+    switch (type)
+    {
+        case game::rules::lmg:
+            return 5.8f;
+        case game::rules::precision:
+            return 3.7f;
+        case game::rules::shotgun:
+            return 3.5f; // one shell at a time, but it can shoot in between
+        case game::rules::sidearm:
+            return 2.4f;
+        default:
+            return 3.0f;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Which enemy in sight is fought.
+
+enum class target_choice : int
+{
+    crosshair = 0, // the smallest turn
+    health,        // the one with the least health left
+    looking,       // the one whose view points at the player, most of all when it just fired
+    distance,
+    count
+};
+
+struct fight_candidate
+{
+    float angle{};       // degrees from the crosshair
+    float distance{};
+    int health{};
+    float their_angle{}; // degrees from its crosshair to the player
+    bool just_fired{};
+    bool current{};      // the one being fought
+};
+
+// Lower is better. The one being fought gets a lead, or two similar enemies would pull the aim back and forth; every
+// rule but the first falls back on the smallest turn between equals.
+[[nodiscard]] inline float fight_score(const target_choice choice, const fight_candidate& enemy) noexcept
+{
+    const auto turn = enemy.angle + enemy.distance * 0.01f;
+    switch (choice)
+    {
+        case target_choice::health:
+            return static_cast<float>(enemy.health) + turn * 0.05f - (enemy.current ? 15.0f : 0.0f);
+        case target_choice::looking:
+        {
+            // Whoever looks more than 60 degrees away is no danger yet, however far it is turned.
+            const auto aimed = std::isfinite(enemy.their_angle) ? std::clamp(enemy.their_angle, 0.0f, 60.0f) : 60.0f;
+            const auto shooting = enemy.just_fired && aimed < 20.0f ? 20.0f : 0.0f;
+            return aimed - shooting + turn * 0.1f - (enemy.current ? 12.0f : 0.0f);
+        }
+        case target_choice::distance:
+            return enemy.distance * (enemy.current ? 0.75f : 1.0f) + enemy.angle * 0.5f;
+        default:
+            return turn * (enemy.current ? 0.6f : 1.0f);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Fire on the floor.
+
+// Closer than this to a flame hurts: a flame is about 30 units wide to each side and the player 16. The rest is margin,
+// the exact numbers are the server's.
+inline constexpr float k_fire_reach = 56.0f;
+// Ways keep this far away.
+inline constexpr float k_fire_clear = 76.0f;
+
+// How far feet at `point` are from the nearest flame that can reach them. Fire on another floor does not count.
+[[nodiscard]] inline float fire_distance(const foundation::vec3& point,
+                                         const std::span<const foundation::vec3> flames) noexcept
+{
+    auto nearest = std::numeric_limits<float>::max();
+    for (const auto& flame : flames)
+        if (flame.z > point.z - 64.0f && flame.z < point.z + 72.0f)
+            nearest = std::min(nearest, std::hypot(flame.x - point.x, flame.y - point.y));
+    return nearest;
+}
+
+// The direction of the shortest walk out of a fire. When no way leads out, the one that gets furthest from the flames;
+// zero when every way is blocked. Among equally short ones the
+// `previous` one wins if it still works, then the one that ends furthest from the flames.
+template<typename walkable_fn>
+[[nodiscard]] foundation::vec3 way_out_of_fire(const foundation::vec3& feet, const foundation::vec3& previous,
+                                               const std::span<const foundation::vec3> flames, walkable_fn&& walkable)
+{
+    constexpr int k_ways = 16;
+    foundation::vec3 partly{};
+    float partly_room = fire_distance(feet, flames) + 16.0f; // less is not worth moving for
+    for (float length = 48.0f; length <= 384.0f; length += 48.0f)
+    {
+        foundation::vec3 best{};
+        float best_score = 0.0f;
+        for (int i = 0; i < k_ways; ++i)
+        {
+            const auto angle = static_cast<float>(i) * 6.2831853f / static_cast<float>(k_ways);
+            const foundation::vec3 way{std::cos(angle), std::sin(angle), 0.0f};
+            const auto end = feet + way * length;
+            const auto room = fire_distance(end, flames);
+            if (room < k_fire_clear)
+            {
+                if (room > partly_room && walkable(end))
+                {
+                    partly = way;
+                    partly_room = room;
+                }
+                continue;
+            }
+            const auto score = std::min(room, 300.0f) + (way.dot(previous) > 0.95f ? 400.0f : 0.0f);
+            if (score > best_score && walkable(end))
+            {
+                best = way;
+                best_score = score;
+            }
+        }
+        if (best_score > 0.0f)
+            return best;
+    }
+    return partly;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Which of two jobs goes first.
+
+// The bonus weapon exists in deathmatch only. Everywhere else its key is the game's drop key. In a fight the tap would
+// swap the gun that is shooting.
+[[nodiscard]] constexpr bool bonus_tap_allowed(const int game_type, const int game_mode, const bool fighting) noexcept
+{
+    return game_type == 1 && game_mode == 2 && !fighting;
+}
+
+// What the raised scope does now that the fight goes on without, or with another, enemy.
+enum class scope_move
+{
+    keep,      // the same enemy, or it only just went out of sight
+    take_over, // the next enemy is already there: stay scoped for it
+    leave
+};
+[[nodiscard]] constexpr scope_move scope_after(const std::uintptr_t scoped_for, const std::uintptr_t fighting,
+                                               const bool scoped_for_alive,
+                                               const std::chrono::milliseconds since_seen) noexcept
+{
+    if (!scoped_for || fighting == scoped_for)
+        return scope_move::keep;
+    if (fighting)
+        return scope_move::take_over;
+    return scoped_for_alive && since_seen < std::chrono::milliseconds(800) ? scope_move::keep : scope_move::leave;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

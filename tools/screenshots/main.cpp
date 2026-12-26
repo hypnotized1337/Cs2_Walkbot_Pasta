@@ -1,6 +1,7 @@
 // README screenshot tool: draws the product's own menu pages and HUD panels offscreen and writes transparent PNGs.
 //
 //   pasta_screenshots <output folder>                 menu and overlay images
+//   pasta_screenshots --review <output folder>        every tab of every page, to look over a change
 //   pasta_screenshots --bmp <capture.bmp> <out.png>   converts one loader capture (see capture.ps1)
 //
 // It links the product's compiled objects, so an image can only show what PASTA really draws. It opens no window,
@@ -32,6 +33,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <format>
 #include <functional>
 #include <thread>
 
@@ -296,6 +298,18 @@ public:
         }
     }
 
+    // The same with the pointer resting on something, long enough for its hint to appear.
+    void hover(const char* name, const int page, const int group, const ImVec2 at)
+    {
+        ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        access::show(m_menu, page, group);
+        menu_frames(80);
+        const auto spot = ui::menu::detail::g_menu_min + at;
+        ImGui::GetIO().AddMousePosEvent(spot.x, spot.y);
+        menu_frames(90);
+        save(name);
+    }
+
     void overlays(const char* name)
     {
         // Interactive panels are the ones the menu lets you drag; it also gives the bomb panel its sample round.
@@ -309,6 +323,7 @@ public:
                        m_hud.draw_spectator_list(false);
                        m_hud.draw_keybind_list(false);
                        m_hud.draw_bomb_info(true);
+                       m_hud.draw_event_log(true);
                    });
             // The watermark counts the frames of the last half second, so the loop runs at a believable rate.
             std::this_thread::sleep_for(std::chrono::milliseconds(6));
@@ -416,7 +431,6 @@ void apply_demo_settings()
     general.m_walk_bot.auto_rejoin = true;
     general.m_auto_stop.enabled = true;
     general.auto_accept = true;
-    general.auto_pistol = true;
     general.m_nade_helper.enabled = true;
     general.m_bunny_hop.enabled = true;
 
@@ -428,6 +442,7 @@ void apply_demo_settings()
     general.m_spectator_list.enabled = true;
     general.m_spectator_list.show_avatars = false;
     general.m_spectator_list.layout = place(anchor::top_left, 234.0f, 78.0f);
+    general.m_event_log.enabled = true;
     general.m_bomb_info.layout = place(anchor::top_left, 444.0f, 78.0f);
 }
 
@@ -463,7 +478,37 @@ private:
     bool m_ready{};
 };
 
-[[nodiscard]] int capture_all(const std::filesystem::path& output)
+// Every tab of every page, for looking over the menu after a change. These images are never part of the README.
+void capture_review(studio& set)
+{
+    constexpr int groups[]{7, 7, 7, 1, 1, 5, 1};
+    for (int page = 0; page < static_cast<int>(std::size(groups)); ++page)
+        for (int group = 0; group < groups[page]; ++group)
+        {
+            // The weapon tabs share one layout: Global and one that inherits it are enough.
+            if (page < 2 && group > 1)
+                break;
+            // The Configs page and the locked rows are shown in their other state than in the README images.
+            auto& crosshair = config::visual_settings.m_crosshair;
+            crosshair.enabled = page != 2;
+            set.page(std::format("tab-{}-{}.png", page, group).c_str(), page, group);
+        }
+    set.page("popup-own-aim.png", 3, 0, ImVec2{60.0f, 333.0f});
+    set.hover("hint-icon.png", 2, 0, ImVec2{550.0f, 25.0f});
+    set.hover("hint-search.png", 0, 0, ImVec2{782.0f, 648.0f});
+    config::general_settings.language = 1;
+    set.page("ru-own-aim.png", 3, 0, ImVec2{60.0f, 333.0f});
+    set.hover("ru-walkbot.png", 3, 0, ImVec2{60.0f, 400.0f});
+    set.hover("ru-aimbot.png", 0, 0, ImVec2{60.0f, 214.0f});
+    set.page("ru-misc.png", 5, 1, ImVec2{60.0f, 368.0f}); // Show Event Log
+    set.overlays("ru-overlay.png");
+    config::general_settings.language = 0;
+    config::general_settings.m_event_log.position = 1;
+    config::general_settings.m_watermark.show_profile = true;
+    set.overlays("overlay-right.png");
+}
+
+[[nodiscard]] int capture_all(const std::filesystem::path& output, const bool review)
 {
     std::error_code error{};
     std::filesystem::create_directories(output, error);
@@ -481,6 +526,12 @@ private:
         return 1;
     }
     set.wait_for_model();
+    if (review)
+    {
+        const demo_config_folder folder{};
+        capture_review(set);
+        return set.failed() ? 1 : 0;
+    }
     set.page("page-aimbot.png", 0);
     set.page("page-aimbot-settings.png", 0, 0, ImVec2{60.0f, 276.0f}); // Humanizer Profile
     set.page("page-triggerbot.png", 1);
@@ -511,9 +562,12 @@ int wmain(const int count, wchar_t** arguments)
     if (count == 4 && std::wstring_view{arguments[1]} == L"--bmp")
         result = convert_loader_capture(arguments[2], arguments[3]) ? 0 : 1;
     else if (count == 2)
-        result = capture_all(arguments[1]);
+        result = capture_all(arguments[1], false);
+    else if (count == 3 && std::wstring_view{arguments[1]} == L"--review")
+        result = capture_all(arguments[2], true);
     else
-        std::puts("usage: pasta_screenshots <output folder>\n       pasta_screenshots --bmp <capture.bmp> <out.png>");
+        std::puts("usage: pasta_screenshots <output folder>\n       pasta_screenshots --review <output folder>   every tab\n"
+                  "       pasta_screenshots --bmp <capture.bmp> <out.png>");
     std::fflush(stdout);
     // Skips static teardown for the same reason the studio is not destroyed.
     ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(result));

@@ -51,11 +51,9 @@ std::atomic<std::uint64_t> g_game_iter{0};
     // while the walk bot's combat is on, regardless of the trigger's current gate.
     const auto& walk = snapshot->general.m_walk_bot;
     if (walk.enabled &&
-        (walk.aim || walk.autofire || walk.auto_scope || walk.auto_knife || walk.rear_defense))
+        (walk.aim || walk.autofire || walk.auto_scope || walk.auto_knife))
         return true;
     if (features::aimbot::g_walk_autofire.load(std::memory_order_acquire))
-        return true;
-    if (snapshot->general.auto_pistol && game::local_player().weapon_type() == game::rules::sidearm)
         return true;
     const auto& visuals = snapshot->visual;
     const auto& misc = snapshot->general;
@@ -515,6 +513,10 @@ void movement(control control)
     // input independent from the much heavier aim/ballistics pass.
     constexpr auto active_interval = std::chrono::milliseconds(1);
     constexpr auto idle_interval = std::chrono::milliseconds(4);
+    // The walk bot traces walls and reads the game for every enemy. The world it looks at changes 64 times a second and
+    // its hand moves 250 times: running it on every 1 ms pass took a processor core away from the game.
+    constexpr auto walk_interval = std::chrono::microseconds(3500);
+    auto next_walk = std::chrono::steady_clock::time_point{};
     ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_NORMAL);
 
     while (!control.stopping())
@@ -529,12 +531,16 @@ void movement(control control)
                 VESTA_PERF_SCOPE(auto_stop_tick);
                 features::misc::auto_stop().tick();
             }
-            features::misc::walk_bot().tick();
+            if (const auto now = std::chrono::steady_clock::now(); now >= next_walk)
+            {
+                next_walk = now + walk_interval;
+                features::misc::walk_bot().tick();
+            }
         }
         const auto snapshot = config::get_runtime_snapshot();
         const auto active =
             snapshot && (snapshot->general.m_bunny_hop.enabled || snapshot->general.m_auto_stop.enabled ||
-                         snapshot->general.m_walk_bot.enabled || features::misc::auto_stop().active());
+                         features::misc::auto_stop().active());
         control.sleep_for(active ? active_interval : idle_interval);
     }
     // Every other producer is stopping; a key gate left installed would outlive the worker's ownership of the jump

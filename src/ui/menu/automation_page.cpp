@@ -2,6 +2,7 @@
 #include <config/settings.hpp>
 #include <ui/menu/menu.hpp>
 #include <ui/menu/internal.hpp>
+#include <ui/menu/page_tips.hpp>
 #include <imgui.h>
 
 namespace ui
@@ -10,21 +11,29 @@ using namespace ui::menu::detail;
 
 namespace
 {
-const char* automation_tip(const std::span<const std::string_view>, const char* label)
+using ui::menu::tips::k_walk_bot_off;
+
+constexpr ui::menu::tips::row_tip k_tips[]{
+    {"", "Auto Accept Match", "Presses Accept when a match is found. Works without the Walk Bot."},
+    {"", "Auto Rejoin", "Starts the chosen mode again after a match and joins the chosen team. Needs the Walk Bot."},
+    {"", "Game Mode", "The mode it searches for."},
+    {"", "Team", "The team it joins."},
+    {"", "Auto Disconnect", "Leaves the server once both the score and the time below are reached. Needs the Walk Bot."},
+    {"", "Score", "Leaves only after you have at least this score."},
+    {"", "Minutes On Server", "Leaves only after at least this long on the server."},
+    {"", "Random Extra Time", "Stays up to this much longer, different each time."},
+};
+
+const char* automation_tip(const std::span<const std::string_view> panels, const char* label)
 {
-    struct tip
-    {
-        std::string_view label;
-        const char* text;
-    };
-    static constexpr tip tips[]{
-        {"Auto Pistol", "Hold left mouse and semi-automatic pistols keep firing as fast as they stay accurate. The walk "
-                        "bot's autofire uses it too."},
-    };
-    const auto found = std::ranges::find(tips, std::string_view{label}, &tip::label);
-    return found == std::end(tips) ? nullptr : found->text;
+    return ui::menu::tips::find(k_tips, panels, label);
 }
 } // namespace
+
+std::span<const ui::menu::tips::row_tip> menu::tips::automation_tips()
+{
+    return k_tips;
+}
 
 void menu_t::draw_automation()
 {
@@ -40,7 +49,9 @@ void menu_t::draw_automation()
         "automation_match", "MATCH AUTOMATION", 3, 0,
         [&]
         {
+            const row_tip_scope tips{automation_tip};
             toggle_row("Auto Accept Match", p.auto_accept);
+            const locked_rows_scope rows{!walk.enabled, automation_tip, k_walk_bot_off};
             toggle_popup_row("Auto Rejoin", walk.auto_rejoin, 2,
                              [&]
                              {
@@ -60,13 +71,6 @@ void menu_t::draw_automation()
                                  slider_row("Random Extra Time", walk.disconnect_spread, 0, 100, "%");
                              });
         });
-
-    card_in_column("automation_weapons", "WEAPONS", 1, 1,
-                   [&]
-                   {
-                       const row_tip_scope tips{automation_tip};
-                       toggle_row("Auto Pistol", p.auto_pistol);
-                   });
 
     end_cards();
     ImGui::EndChild();

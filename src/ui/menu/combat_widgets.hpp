@@ -13,5 +13,6 @@ void damage_override_row(bool& enabled, float& value, int& mode, int& key);
 void fov_row(int& fixed_fov, config::combat_profile::fov_settings& fov, bool& draw_area, foundation::rgba& color);
 void humanizer_row(int& amount, int& smoothing, config::combat_profile::humanizer_settings& humanizer);
 void multipoint_row(bool& enabled, config::combat_profile::multipoint_settings& settings);
+void fight_first_row(int& choice);
 void rcs_row(config::combat_profile::rcs_settings& rcs);
 } // namespace ui::menu::combat

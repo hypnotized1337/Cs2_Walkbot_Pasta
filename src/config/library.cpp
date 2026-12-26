@@ -246,7 +246,7 @@ config_library::outcome config_library::load(const library_entry& entry)
         return outcome::rejected;
     }
     m_last_problem = file::problem::none;
-    m_active = entry.path;
+    set_active(entry.path);
     static_cast<void>(storage.write_cache());
     return outcome::done;
 }
@@ -264,7 +264,7 @@ config_library::outcome config_library::save_current_as(const std::string_view n
     const auto path = free_path_for(cleaned);
     const auto result = write(path, cleaned, build_config_json());
     if (result == outcome::done)
-        m_active = path;
+        set_active(path);
     refresh(true);
     return result;
 }
@@ -275,7 +275,7 @@ config_library::outcome config_library::overwrite(const library_entry& entry)
         return outcome::rejected;
     const auto result = write(entry.path, entry.name, build_config_json());
     if (result == outcome::done)
-        m_active = entry.path;
+        set_active(entry.path);
     refresh(true);
     return result;
 }
@@ -370,6 +370,25 @@ config_library::outcome config_library::import_file(const std::filesystem::path&
 bool config_library::is_active(const library_entry& entry) const
 {
     return !m_active.empty() && entry.path == m_active;
+}
+
+void config_library::set_active(const std::filesystem::path& path)
+{
+    m_active = path;
+    m_active_settings = std::hash<std::string>{}(build_config_json().dump());
+    m_edited = false;
+    m_next_compare = {};
+}
+
+bool config_library::active_edited()
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_active.empty() && now >= m_next_compare)
+    {
+        m_next_compare = now + std::chrono::milliseconds(500);
+        m_edited = std::hash<std::string>{}(build_config_json().dump()) != m_active_settings;
+    }
+    return !m_active.empty() && m_edited;
 }
 
 config_library& library()

@@ -20,6 +20,9 @@ enum class id : int
 
 [[nodiscard]] const char* tr(const char* english);
 
+// Whether a text has a Russian version, whatever language is chosen. For the checks.
+[[nodiscard]] bool translated(std::string_view english);
+
 // Same, for text built at runtime. Only the fixed fragments are looked up.
 [[nodiscard]] std::string_view tr(std::string_view english);
 

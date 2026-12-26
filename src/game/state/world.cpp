@@ -132,12 +132,19 @@ struct sampling_demand
     // does. With the gate at 0 the feature never looks at another player, so it asks for nothing.
     const auto& automation_cfg = snapshot->general.m_walk_bot;
     const auto health_shot_near = automation_cfg.auto_health_shot && automation_cfg.health_shot_near_distance > 0;
+    // The walk bot fights and hunts from the player list. Without asking for it, turning every visual off left the bot
+    // with the last list ever read: enemies frozen where they once stood.
+    const auto walk_players = automation_cfg.enabled || automation_cfg.aim_prediction_show;
+    const auto walk_projectiles =
+        automation_cfg.enabled && (automation_cfg.avoid_fire || combat.triggerbot.checks.smoke);
 
     const auto players = game::world().script_demand(game::script_data_demand::players) || menu_open ||
                          snapshot->visual.m_player.active() || snapshot->visual.m_chams.enabled || radar_active ||
                          snapshot->visual.m_sound.enabled || snapshot->general.m_bullet_tracers.enabled ||
                          snapshot->general.m_hitmarker.enabled || snapshot->general.m_hitsound.enabled ||
-                         snapshot->general.m_hitsound.show_damage || combat_players || health_shot_near;
+                         snapshot->general.m_hitsound.show_damage || combat_players || health_shot_near || walk_players ||
+                         // The hit log names who was hit.
+                         snapshot->general.m_event_log.enabled;
     const auto items = game::world().script_demand(game::script_data_demand::items) || snapshot->visual.m_item.enabled;
     const auto projectiles =
         game::world().script_demand(game::script_data_demand::projectiles) || snapshot->visual.m_projectile.enabled ||
@@ -148,7 +155,7 @@ struct sampling_demand
         (snapshot->visual.m_player.active() && snapshot->visual.m_player.m_legit_sync.enabled &&
          snapshot->visual.m_player.m_legit_sync.direct_visible) ||
         (combat.aimbot.enabled && combat.aimbot.checks.smoke) ||
-        (combat.triggerbot.enabled && combat.triggerbot.checks.smoke);
+        (combat.triggerbot.enabled && combat.triggerbot.checks.smoke) || walk_projectiles;
     const auto spectators = game::world().script_demand(game::script_data_demand::spectators) ||
                             snapshot->general.m_spectator_list.enabled || snapshot->visual.m_player.spectator_sync;
     const auto directory = players || items || projectiles || spectators || snapshot->visual.m_bomb.enabled;

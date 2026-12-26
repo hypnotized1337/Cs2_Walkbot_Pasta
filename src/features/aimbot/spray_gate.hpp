@@ -6,6 +6,14 @@
 
 namespace features::aimbot
 {
+// Shots of the next burst: a quarter more or less than asked for, so no two are alike. 0 is no limit. `chance` is 0..1.
+[[nodiscard]] inline int burst_shots(const int shots, const float chance) noexcept
+{
+    if (shots <= 0)
+        return 0;
+    return std::max(1, static_cast<int>(std::lround(static_cast<float>(shots) * (0.75f + 0.5f * chance))));
+}
+
 // When a held spray starts, keeps going and lets go, from the aim's error alone. Free of game state so it can be
 // driven directly.
 class spray_gate

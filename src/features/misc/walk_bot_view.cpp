@@ -31,8 +31,7 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     const auto snapshot = config::get_runtime_snapshot();
     // Publish the fight hand's error on every call, including the early returns below. The spray gate and its log read
     // these; a sample that stopped updating must be visible as stale, not mistaken for an old on-target reading.
-    // The rear hand fights too: aimed by the camera alone it disagreed with the trigger, which tests the impact point.
-    const bool fight_gaze = target.how == gaze::mode::fight || target.how == gaze::mode::rear;
+    const bool fight_gaze = target.how == gaze::mode::fight;
     // The game builds the shot from the base view plus the bullet-scale punch, not from the rendered camera alone.
     // Aiming at the camera leaves the predicted impact above the target by the punch (the Follow Recoil gap). Read the
     // same two values the game uses so the fight hand closes its loop on where the bullets actually go.
@@ -75,16 +74,16 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     }
     else
         m_recoil_follow.reset();
-    // Rear defense is an emergency turn and the knife chase has to face its target: both still take the view when
-    // Turn Camera is off, unlike the walking camera.
+    // The knife chase has to face its target: it still takes the view when Turn Camera is off.
     const bool knife = target.how == gaze::mode::fight && m_knife_target != 0;
-    if (!snapshot->general.m_walk_bot.look && target.how != gaze::mode::rear && !knife)
+    if (!snapshot->general.m_walk_bot.look && !knife)
     {
         aim_sample_valid = false; // no turn camera: the fight hand is not steering, whatever the angle says
         return;
     }
-    if (now - m_view_last_step < std::chrono::milliseconds(4))
-        return; // ~250 updates a second is plenty for a hand
+    // The walk bot runs about every 4 ms; a little under that, so a pass that comes early is not skipped whole.
+    if (now - m_view_last_step < std::chrono::milliseconds(3))
+        return;
     const auto dt = m_view_last_step == clock::time_point{}
                         ? 0.004f
                         : std::clamp(std::chrono::duration<float>(now - m_view_last_step).count(), 0.001f, 0.05f);
@@ -119,14 +118,11 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     const bool aim_holds = (engaged && !target_dead) || features::trigger::seed_trigger().input_pending();
     const bool pointer_busy =
         recent(platform::windows::bound_input().foreign_pointer_ticks(), now, std::chrono::milliseconds(200));
-    const bool rear = target.how == gaze::mode::rear;
     foreign = (foreign && !target_dead) || aim_holds || (pointer_busy && !target_dead);
     // In its own fight, and for a moment after being hit, the view is the walk bot's: the recoil of its autofire, the
     // aim punch of a hit and the trigger bot's "engaged" mark are not another hand, and must not stop the aim (that
-    // was the pause after every shot or hit). A rear threat takes the view at once: this is the one turn that must not
-    // wait for the aimbot's or the player's hand to settle.
-    const bool own_view =
-        target.how == gaze::mode::fight || rear || now - m_hit_at < std::chrono::milliseconds(500);
+    // was the pause after every shot or hit).
+    const bool own_view = fight_gaze || now - m_hit_at < std::chrono::milliseconds(500);
     if (own_view)
     {
         foreign = false;
@@ -134,11 +130,6 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
         // The easing starts now as well. It used to stay at the end of the cancelled pause, up to 1.2 s ahead, and
         // until then the hand moved by nothing: the crosshair rested next to the enemy and the trigger, rightly, waited.
         m_view_ramp_from = std::min(m_view_ramp_from, now);
-        if (rear)
-        {
-            m_view_holding = false;
-            m_view_ramp_from = now;
-        }
     }
 
     if (blocked || foreign)
@@ -152,6 +143,7 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
         m_view_resume_at = now + m_view_pause;
         m_view_ramp_from = m_view_resume_at;
         m_view_velocity = {};
+        m_smooth_hand.reset();
         m_view_pending = {};
         m_mouse_remainder = {};
         aim_sample_valid = false; // the hand is not steering while another hand owns the view
@@ -166,7 +158,7 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     if (target_dead)
         m_view_target = 0;
     m_view_holding = false;
-    if (!rear && now < m_view_resume_at)
+    if (now < m_view_resume_at)
     {
         aim_sample_valid = false; // waiting out the other hand: no new aim command is going out
         return;
@@ -191,12 +183,16 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     // they must.
     if (target.how == gaze::mode::route || target.how == gaze::mode::check)
         target_pitch = std::clamp(target_pitch, -8.0f, 10.0f);
-    const bool fight = target.how == gaze::mode::fight;
+    // Relaxed Walking has its own hand for looking around. The fight, doors, breakables and ladders keep the exact one:
+    // they wait for the view to arrive.
+    const auto& walk = snapshot->general.m_walk_bot;
+    const bool calm = walk.relaxed_walk && (target.how == gaze::mode::route || target.how == gaze::mode::check);
+    const auto calm_share = walk_logic::strength(calm, walk.relaxed_walk_amount);
     // The fight hand is not a machine: a little micro movement on both angles while it tracks, so the view never sits
     // perfectly still on a head. It stops with the fight, so walking and looking at corners are unaffected.
-    if (fight)
+    if (fight_gaze)
     {
-        const auto jitter = std::clamp(snapshot->general.m_walk_bot.aim_jitter, 0.0f, 1.5f);
+        const auto jitter = std::clamp(walk.aim_jitter, 0.0f, 1.5f);
         if (jitter > 0.0f)
         {
             m_noise_phase += dt;
@@ -216,7 +212,8 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     foundation::vec2 ahead{};
     if (fight_gaze)
     {
-        const auto recoil = m_recoil_follow.update({aim_punch.x, aim_punch.y}, dt);
+        const auto recoil = m_recoil_follow.update(
+            {aim_punch.x, aim_punch.y}, dt, 0.015f + 0.030f * walk_logic::strength(walk.soft_spray, walk.soft_spray_amount));
         const auto rate = walk_logic::angular_rate(to, target.velocity);
         ahead = {recoil.step.x + rate.x * dt, recoil.step.y + rate.y * dt};
         error = {error.x - recoil.pending.x, error.y - recoil.pending.y};
@@ -226,38 +223,43 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     // no jump and no shake), each step covering its share of what is still left so a moving point is followed, bent
     // into a slight arc that is gone at its end. What remains after it, and any small drift of the point, is followed
     // smoothly. The fight is the fastest hand; the optional jitter above is the only movement added on top.
-    const auto snapshot_speed = snapshot->general.m_walk_bot.aim_speed;
-    const auto smoothing = std::clamp(snapshot->general.m_walk_bot.aim_smoothing, 0, 100) * 0.01f;
-    const auto rear_smoothing = std::clamp(snapshot->general.m_walk_bot.rear_defense_smoothing, 0, 100) * 0.01f;
+    const auto speed = std::clamp(walk.aim_speed, 0.4f, 2.5f);
+    const auto smoothing = static_cast<float>(std::clamp(walk.aim_smoothing, 0, 100)) * 0.01f;
     const bool checking = target.how == gaze::mode::check || target.how == gaze::mode::aim;
     // Holding a corner: a calm, slow hand from afar, quicker the nearer the corner is.
     const auto urgency = std::clamp(target.urgency, 0.0f, 1.0f);
-    const auto hand_speed = rear        ? std::lerp(3.2f, 0.9f, rear_smoothing)
-                            : fight      ? std::clamp(snapshot_speed, 0.4f, 2.5f) * 1.3f
-                            : checking   ? std::clamp(snapshot_speed, 0.4f, 2.5f) * (0.35f + 0.65f * urgency)
-                                         : std::clamp(snapshot_speed, 0.4f, 2.5f) * 0.45f;
-    const auto turn_threshold = rear ? 0.75f : fight ? 2.0f : checking ? 3.0f : 5.0f;
+    const auto hand_speed = speed * (fight_gaze ? 1.3f : checking ? 0.35f + 0.65f * urgency : 0.45f);
+    const auto turn_threshold = fight_gaze ? 2.0f : checking ? 3.0f : 5.0f;
     const foundation::vec2 goal{target_pitch, target_yaw};
     // A turn is for a new spot only (the point moved in the world, not the angle drifting while walking past a fixed
     // spot): starting a new short turn every time the follow lagged a few degrees was the pulsing "shake" at walls.
     // A fight target is followed as it moves; only a big jump of it is a new turn.
     // The lead is left out: it shrinks during the turn, and that must not start another one.
     const auto spot = target.point - target.lead;
-    const bool new_spot = spot.distance(m_turn_point) > (fight ? 96.0f : rear ? 64.0f : 48.0f);
-    if (error_size > turn_threshold && new_spot)
+    // A fight far off the crosshair is always a turn, also at the spot of the last one: following it instead snapped
+    // there and left Hand Speed without effect.
+    const bool new_spot = spot.distance(m_turn_point) > (fight_gaze ? 96.0f : 48.0f) ||
+                          (fight_gaze && !m_turn_active && error_size > 12.0f);
+    if (calm)
+        m_turn_active = false;
+    else if (error_size > turn_threshold && new_spot)
     {
         m_turn_point = spot;
         m_turn_active = true;
         m_turn_progress = 0.0f;
-        m_turn_duration = rear ? std::lerp(0.06f, 0.45f, rear_smoothing)
-                               : features::aimbot::flick::duration(error_size, hand_speed) *
-                                     std::uniform_real_distribution<float>(0.92f, 1.1f)(m_random) *
-                                     (1.0f + smoothing * 1.4f);
+        m_turn_duration = features::aimbot::flick::duration(error_size, hand_speed) *
+                          std::uniform_real_distribution<float>(0.92f, 1.1f)(m_random) * (1.0f + smoothing * 1.4f);
         m_turn_curve = std::uniform_real_distribution<float>(-0.12f, 0.12f)(m_random);
         m_turn_goal = goal;
     }
     foundation::vec2 step{};
-    if (m_turn_active)
+    if (calm)
+    {
+        const auto response = std::lerp(0.30f, 0.55f, calm_share) * (1.0f - 0.5f * urgency);
+        const auto top_speed = std::lerp(260.0f, 140.0f, calm_share) * (1.0f + urgency);
+        step = m_smooth_hand.update(error, response, top_speed, dt);
+    }
+    else if (m_turn_active)
     {
         const auto from = m_turn_progress;
         const auto next = std::min(1.0f, from + dt / std::max(m_turn_duration, 1e-3f));
@@ -272,16 +274,17 @@ void walk_bot_t::look(const player_state& player, const gaze& target, const bool
     else
     {
         // Following: quick and exact in a fight, calmer when only looking.
-        const auto tau = rear       ? 0.015f + rear_smoothing * 0.20f
-                         : fight      ? 0.04f + smoothing * 0.22f
+        const auto tau = fight_gaze ? walk_logic::follow_time(smoothing, speed)
                          : checking ? 0.35f - 0.2f * urgency
                                     : 0.25f;
         const auto blend = 1.0f - std::exp(-dt / tau);
         step = {error.x * blend, error.y * blend};
     }
-    // Coming back after the view was taken eases in. The rear turn is already timed by its own smoothing.
+    if (!calm)
+        m_smooth_hand.moving_at({step.x / dt, step.y / dt});
+    // Coming back after the view was taken eases in.
     const auto ramp_t = std::clamp(std::chrono::duration<float>(now - m_view_ramp_from).count() / 0.25f, 0.0f, 1.0f);
-    const auto ramp = rear ? 1.0f : ramp_t * ramp_t * (3.0f - 2.0f * ramp_t);
+    const auto ramp = calm ? 1.0f : ramp_t * ramp_t * (3.0f - 2.0f * ramp_t);
     step = {step.x * ramp + ahead.x, step.y * ramp + ahead.y};
     aim_sample_delta = std::hypot(step.x, step.y);
     m_view_velocity = {step.x / dt, step.y / dt};
@@ -400,8 +403,11 @@ walk_bot_t::gaze walk_bot_t::check_corners(const simulation::nav_graph& graph, c
         {
             // Keep the corner held unless it moved far (or the nearest enemy changed) and it was held long enough.
             const bool far_move = !m_prefire_valid || corner->distance(m_prefire_point) > 160.0f;
-            const bool held_enough = now - m_prefire_since > std::chrono::milliseconds(1200);
-            if (!m_prefire_valid || (far_move && (held_enough || corner_enemy != m_prefire_enemy)))
+            const bool held_enough = now - m_prefire_since >
+                                     std::chrono::milliseconds(1200 + static_cast<int>(1800.0f * m_relaxed));
+            // Relaxed eyes also stay when another enemy becomes the nearest.
+            const bool another = corner_enemy != m_prefire_enemy && m_relaxed <= 0.0f;
+            if (!m_prefire_valid || (far_move && (held_enough || another)))
             {
                 m_prefire_point = *corner;
                 m_prefire_since = now;

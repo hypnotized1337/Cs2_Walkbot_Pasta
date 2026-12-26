@@ -12,6 +12,7 @@
 #include <game/input/bindings.hpp>
 #include <features/misc/auto_stop.hpp>
 #include <features/misc/misc.hpp>
+#include <features/misc/walk_bot.hpp>
 #include <diagnostics/journal.hpp>
 
 namespace
@@ -29,7 +30,7 @@ void auto_stop_t::request_stop(const auto_stop_source source, const std::chrono:
                                const float required_shoot_speed)
 {
     const auto runtime_settings = config::get_runtime_snapshot();
-    if (!runtime_settings->general.m_auto_stop.enabled ||
+    if (!runtime_settings->general.m_auto_stop.enabled || walk_bot().leaving_fire() ||
         source == auto_stop_source::seed_trigger) // the seeded trigger fires on its own seed, not on a stop
     {
         cancel_request(source);
@@ -284,7 +285,7 @@ void auto_stop_t::tick()
     const auto usable = pawn && game::local_player().alive() &&
                         game::rules::is_firearm(game::local_player().weapon_type()) && !render::menu_open() &&
                         !game::input_bindings().text_entry_active() && render::combat_input_ready();
-    if (!usable)
+    if (!usable || walk_bot().leaving_fire())
     {
         reset();
         return;

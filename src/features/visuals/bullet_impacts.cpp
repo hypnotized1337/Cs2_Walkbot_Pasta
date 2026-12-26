@@ -242,6 +242,30 @@ struct history_candidate
     return point.distance_sqr(start + segment * t);
 }
 
+// The hitgroup of the hitbox nearest to an impact, -1 when none is near enough to be sure.
+[[nodiscard]] int impact_hitgroup(const foundation::vec3& impact, const game::player_snapshot& player,
+                                  const game::skeleton_reader::data& bones)
+{
+    int nearest = -1;
+    float best = 8.0f;
+    for (const auto& hitbox : player.hitboxes)
+    {
+        if (hitbox.index < 0 || hitbox.bone < 0 || hitbox.bone >= 128)
+            continue;
+        const auto& bone = bones.bones[static_cast<std::size_t>(hitbox.bone)];
+        if (!finite_vector(bone.position))
+            continue;
+        const auto capsule = game::place_hitbox(bone, hitbox);
+        const auto gap = std::sqrt(point_segment_distance_sqr(impact, capsule.start, capsule.end)) - capsule.radius;
+        if (gap < best)
+        {
+            best = gap;
+            nearest = hitbox.index;
+        }
+    }
+    return nearest < 0 ? -1 : game::hitbox_data().hitgroup_from_hitbox(nearest);
+}
+
 [[nodiscard]] bool impact_touches_player(const foundation::vec3& impact, const game::player_snapshot& player,
                                          const game::skeleton_reader::data& bones)
 {
@@ -624,7 +648,7 @@ std::vector<bullet_impacts_t::confirmed_hit> bullet_impacts_t::confirmed_hits_si
 }
 
 void bullet_impacts_t::emit_confirmed_hit(const std::uintptr_t pawn, const foundation::vec3& position, const int damage,
-                                          const bool killed, const bool correlate_trigger)
+                                          const bool killed, const int health_left, const char* const utility)
 {
     if (!pawn || damage <= 0 || !finite_vector(position))
         return;
@@ -637,13 +661,19 @@ void bullet_impacts_t::emit_confirmed_hit(const std::uintptr_t pawn, const found
         if (m_confirmed_hits.size() > 64)
             m_confirmed_hits.erase(m_confirmed_hits.begin(), m_confirmed_hits.end() - 64);
     }
-    const auto correlated =
-        correlate_trigger && features::visuals::event_log().resolve_latest_trigger_shot(damage, killed);
-    if (!correlated)
-        features::visuals::event_log().push(
-            killed ? std::format("Kill: {} damage", damage) : std::format("Hit: -{} HP", damage),
-            killed ? features::visuals::event_kind::kill : features::visuals::event_kind::hit,
-            killed ? features::visuals::event_category::kill : features::visuals::event_category::hit);
+    if (m_config_snapshot->general.m_event_log.enabled)
+    {
+        hit_report report{{}, -1, utility, damage, killed ? 0 : health_left};
+        if (const auto name = m_enemy_names.find(pawn); name != m_enemy_names.end())
+            report.name = name->second;
+        if (const auto impact = m_recent_hit_positions.find(pawn);
+            utility == nullptr && impact != m_recent_hit_positions.end())
+            report.hitgroup = impact->second.hitgroup;
+        auto text = describe_hit(report);
+        if (utility != nullptr || !event_log().resolve_latest_trigger_shot(text, killed))
+            event_log().push(std::move(text), killed ? event_kind::kill : event_kind::hit,
+                             killed ? event_category::kill : event_category::hit);
+    }
     if (m_config_snapshot->general.m_hitmarker.enabled)
     {
         m_hitmarkers.push_back({position, now});
@@ -676,6 +706,8 @@ void bullet_impacts_t::collect_server_damage()
             if (!game::local_player().is_enemy(player.team) || !player.pawn_handle)
                 continue;
             current.push_back(player.pawn_handle);
+            if (auto& name = m_enemy_names[player.pawn]; name != player.display_name)
+                name = player.display_name;
             const auto position = finite_vector(player.collision_center) ? player.collision_center : player.origin;
             const auto previous = m_server_health.find(player.pawn_handle);
             if (previous != m_server_health.end() && previous->second.pawn == player.pawn &&
@@ -687,7 +719,8 @@ void bullet_impacts_t::collect_server_damage()
                     now - impact->second.timestamp < std::chrono::milliseconds(700))
                     hit_position = impact->second.position;
                 m_pending_server_damage.push_back(
-                    {player.pawn, hit_position, previous->second.health - player.health, player.health <= 0, now});
+                    {player.pawn, hit_position, previous->second.health - player.health, player.health <= 0, now,
+                     player.health});
             }
             m_server_health[player.pawn_handle] = {player.pawn, player.pawn_handle, player.health, position, now};
         }
@@ -789,7 +822,7 @@ void bullet_impacts_t::resolve_action_feedback()
             continue;
         }
 
-        emit_confirmed_hit(best->pawn, best->position, best->damage, best->killed);
+        emit_confirmed_hit(best->pawn, best->position, best->damage, best->killed, best->health_left);
         m_pending_server_damage.erase(best);
         if (!m_hit_confirmations.empty())
         {
@@ -861,7 +894,7 @@ void bullet_impacts_t::resolve_server_damage()
             best = narrow_candidates == 1 ? narrow : m_pending_server_damage.end();
         if (best == m_pending_server_damage.end())
             break;
-        emit_confirmed_hit(best->pawn, best->position, best->damage, best->killed);
+        emit_confirmed_hit(best->pawn, best->position, best->damage, best->killed, best->health_left);
         m_pending_server_damage.erase(best);
         m_hit_confirmations.erase(m_hit_confirmations.begin());
     }
@@ -1135,7 +1168,16 @@ void bullet_impacts_t::collect_bullet_hit_models(std::uintptr_t pawn, bool enemy
         {
             const auto timestamp = std::chrono::steady_clock::now();
             m_local_victim_evidence[pawn] = {end, timestamp};
-            m_recent_hit_positions[pawn] = {end, timestamp};
+            // The model record often arrives after the impact and ends inside the body: only a place it can name
+            // replaces the one already known.
+            auto& recent = m_recent_hit_positions[pawn];
+            auto hitgroup = timestamp - recent.timestamp < std::chrono::milliseconds(150) ? recent.hitgroup : -1;
+            if (const auto players = game::world().players())
+                for (const auto& player : *players)
+                    if (player.pawn == pawn)
+                        if (const auto found = impact_hitgroup(end, player, player.bones); found >= 0)
+                            hitgroup = found;
+            recent = {end, timestamp, hitgroup};
         }
         m_seen_impacts[model] = created;
     }
@@ -1312,13 +1354,14 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
     }
 
     const auto emit =
-        [&](const std::uintptr_t pawn, const foundation::vec3& position, const int damage, const bool killed)
+        [&](const std::uintptr_t pawn, const foundation::vec3& position, const int damage, const bool killed,
+            const int health_left, const char* const utility)
     {
         if (damage <= 0 || !finite_vector(position))
             return;
         std::erase_if(m_pending_server_damage, [&](const pending_server_damage_t& pending)
                       { return pending.pawn == pawn && now - pending.timestamp < std::chrono::milliseconds(500); });
-        emit_confirmed_hit(pawn, position, damage, killed, false);
+        emit_confirmed_hit(pawn, position, damage, killed, health_left, utility);
 
         auto closest = m_action_feedback.end();
         auto closest_delta = std::chrono::steady_clock::duration{std::chrono::milliseconds(900)};
@@ -1367,7 +1410,7 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
             tracked.seen = now;
             if (projectile.subtype == game::projectile_kind::he_grenade && projectile.detonated && !tracked.triggered)
             {
-                m_utility_damage_sources.push_back({projectile.origin, 520.0f, now + std::chrono::milliseconds(600)});
+                m_utility_damage_sources.push_back({projectile.origin, 520.0f, now + std::chrono::milliseconds(600), "HE Grenade"});
                 tracked.triggered = true;
             }
             else if (projectile.subtype == game::projectile_kind::molotov && !tracked.triggered)
@@ -1377,7 +1420,7 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
                     if (fire.subtype != game::projectile_kind::molotov_fire || !finite_vector(fire.origin) ||
                         fire.origin.distance_sqr(projectile.origin) > 300.0f * 300.0f)
                         continue;
-                    m_utility_damage_sources.push_back({fire.origin, 390.0f, now + std::chrono::milliseconds(8000)});
+                    m_utility_damage_sources.push_back({fire.origin, 390.0f, now + std::chrono::milliseconds(8000), "Molotov"});
                     tracked.triggered = true;
                     break;
                 }
@@ -1398,10 +1441,12 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
                 auto source_position = it->second.position;
                 auto radius = 520.0f;
                 auto lifetime = std::chrono::milliseconds(600);
+                const auto* name = "HE Grenade";
                 if (it->second.kind == game::projectile_kind::molotov)
                 {
                     radius = 390.0f;
                     lifetime = std::chrono::milliseconds(8000);
+                    name = "Molotov";
                     float closest = 300.0f * 300.0f;
                     for (const auto& fire : *projectiles)
                     {
@@ -1418,9 +1463,10 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
                 else if (it->second.kind == game::projectile_kind::decoy)
                 {
                     radius = 240.0f;
+                    name = "Decoy";
                     lifetime = std::chrono::milliseconds(600);
                 }
-                m_utility_damage_sources.push_back({source_position, radius, now + lifetime});
+                m_utility_damage_sources.push_back({source_position, radius, now + lifetime, name});
             }
             it = m_local_utility.erase(it);
         }
@@ -1431,10 +1477,13 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
     std::erase_if(m_recent_bullet_hits,
                   [&](const auto& entry) { return now - entry.second > std::chrono::milliseconds(500); });
 
-    const auto near_local_utility = [&](const foundation::vec3& position)
+    // The name of the local player's grenade that reaches a position, null when none does.
+    const auto near_local_utility = [&](const foundation::vec3& position) -> const char*
     {
-        return std::ranges::any_of(m_utility_damage_sources, [&](const utility_damage_source_t& source)
-                                   { return position.distance_sqr(source.position) <= source.radius * source.radius; });
+        const auto found =
+            std::ranges::find_if(m_utility_damage_sources, [&](const utility_damage_source_t& source)
+                                 { return position.distance_sqr(source.position) <= source.radius * source.radius; });
+        return found == m_utility_damage_sources.end() ? nullptr : found->name;
     };
     const auto near_local_activity = [&](const foundation::vec3& position)
     {
@@ -1456,24 +1505,25 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
             it = m_pending_nonbullet_damage.erase(it);
             continue;
         }
-        if (near_local_utility(it->position))
+        if (const auto* utility = near_local_utility(it->position))
         {
-            emit(it->pawn, it->position, it->damage, it->killed);
+            emit(it->pawn, it->position, it->damage, it->killed, it->health_left, utility);
             it = m_pending_nonbullet_damage.erase(it);
             continue;
         }
         ++it;
     }
-    const auto record_drop = [&](std::uintptr_t pawn, const foundation::vec3& position, int damage, bool killed)
+    const auto record_drop = [&](std::uintptr_t pawn, const foundation::vec3& position, int damage, bool killed,
+                                 int health_left)
     {
         if (damage <= 0 || m_recent_bullet_hits.contains(pawn))
             return;
-        if (near_local_utility(position))
+        if (const auto* utility = near_local_utility(position))
         {
-            emit(pawn, position, damage, killed);
+            emit(pawn, position, damage, killed, health_left, utility);
             return;
         }
-        m_pending_nonbullet_damage.push_back({pawn, position, damage, killed, now});
+        m_pending_nonbullet_damage.push_back({pawn, position, damage, killed, now, health_left});
         if (m_pending_nonbullet_damage.size() > 32)
             m_pending_nonbullet_damage.erase(m_pending_nonbullet_damage.begin());
     };
@@ -1500,7 +1550,8 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
             if (previous != m_tracked_health.end() && previous->second.pawn == player.pawn &&
                 player.health < previous->second.health)
             {
-                record_drop(player.pawn, position, previous->second.health - player.health, player.health <= 0);
+                record_drop(player.pawn, position, previous->second.health - player.health, player.health <= 0,
+                            player.health);
             }
             m_tracked_health[player.pawn_handle] = {player.pawn, player.pawn_handle, player.health, position, now};
         }
@@ -1516,7 +1567,7 @@ void bullet_impacts_t::collect_nonbullet_damage_feedback()
         if (now - it->second.seen <= std::chrono::milliseconds(500) && near_local_activity(it->second.position) &&
             !m_recent_bullet_hits.contains(it->second.pawn))
         {
-            record_drop(it->second.pawn, it->second.position, std::max(it->second.health, 1), true);
+            record_drop(it->second.pawn, it->second.position, std::max(it->second.health, 1), true, 0);
             it = m_tracked_health.erase(it);
             continue;
         }
@@ -1656,6 +1707,7 @@ void bullet_impacts_t::collect_impact_hitmarkers(std::uintptr_t pawn)
         }
 
         const game::player_snapshot* hit_player{};
+        const game::skeleton_reader::data* hit_bones{};
         if (players)
         {
             for (const auto& player : *players)
@@ -1674,6 +1726,7 @@ void bullet_impacts_t::collect_impact_hitmarkers(std::uintptr_t pawn)
                 if (impact_touches_player(impact.position, player, *bones))
                 {
                     hit_player = &player;
+                    hit_bones = bones;
                     break;
                 }
             }
@@ -1682,7 +1735,8 @@ void bullet_impacts_t::collect_impact_hitmarkers(std::uintptr_t pawn)
         if (hit_player &&
             (m_last_hitmarker_shot_time < 0.0f || std::abs(impact.timestamp - m_last_hitmarker_shot_time) > 0.0001f))
         {
-            m_recent_hit_positions[hit_player->pawn] = {impact.position, now};
+            m_recent_hit_positions[hit_player->pawn] = {impact.position, now,
+                                                        impact_hitgroup(impact.position, *hit_player, *hit_bones)};
             m_last_hitmarker_shot_time = impact.timestamp;
         }
     }
@@ -1712,7 +1766,7 @@ void bullet_impacts_t::collect_exact_impacts()
     const auto impact_feedback =
         m_config_snapshot->general.m_hitmarker.enabled || m_config_snapshot->general.m_hitsound.enabled ||
         m_config_snapshot->general.m_hitsound.show_damage || m_config_snapshot->visual.m_chams.on_shot.enabled ||
-        m_config_snapshot->visual.m_chams.kill_effect.enabled;
+        m_config_snapshot->visual.m_chams.kill_effect.enabled || m_config_snapshot->general.m_event_log.enabled;
     if (needs_hit_model && (m_config_snapshot->general.m_bullet_tracers.enabled || impact_feedback))
     {
         const auto players = game::world().players();
@@ -1756,6 +1810,7 @@ void bullet_impacts_t::reset()
     m_utility_damage_sources.clear();
     m_pending_nonbullet_damage.clear();
     m_recent_bullet_hits.clear();
+    m_enemy_names.clear();
     m_server_health.clear();
     m_recent_hit_positions.clear();
     m_local_victim_evidence.clear();
@@ -1865,6 +1920,7 @@ void bullet_impacts_t::update_state()
         m_utility_damage_sources.clear();
         m_pending_nonbullet_damage.clear();
         m_recent_bullet_hits.clear();
+        m_enemy_names.clear();
         m_server_health.clear();
         m_recent_hit_positions.clear();
         m_local_victim_evidence.clear();

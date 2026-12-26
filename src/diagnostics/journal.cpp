@@ -232,7 +232,7 @@ bool journal::start(journal_options options) noexcept
 {
     if (m_thread.joinable())
         return false;
-    if (options.file_bytes < 4096 || options.file_bytes > 64 * 1024 || options.writer_gate.empty())
+    if (options.file_bytes < 4096 || options.file_bytes > 1024 * 1024 || options.writer_gate.empty())
     {
         m_storage_error = ERROR_INVALID_PARAMETER;
         return false;

@@ -52,16 +52,6 @@ void aimbot_t::reset()
             m_trigger_held = false;
     }
     m_spray_weapon = 0;
-    m_pistol_weapon = 0;
-    m_pistol_held = false;
-    m_pistol_hold_until = {};
-    m_pistol_shots = -1;
-    m_pistol_tracked_weapon = 0;
-    m_pistol_cadence.reset();
-    m_rapid_pistol_cadence.reset();
-    m_rapid_pistol_weapon = 0;
-    m_pistol_rapid = false;
-    platform::windows::bound_input().watch_primary(false);
     m_spray_gate.reset();
     m_trigger_press_shots = -1;
     m_trigger_release_time = {};
@@ -155,6 +145,9 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
                                 ? std::clamp(snapshot->general.m_walk_bot.spray_keep_error, k_spray_error_min,
                                              k_spray_error_max)
                                 : 3.0f;
+    const bool soft = snapshot && snapshot->general.m_walk_bot.soft_spray;
+    const auto softness =
+        soft ? static_cast<float>(std::clamp(snapshot->general.m_walk_bot.soft_spray_amount, 0, 100)) * 0.01f : 0.0f;
     const auto settle_ms = snapshot ? std::clamp(snapshot->general.m_walk_bot.spray_settle_ms, 0, k_spray_settle_max_ms)
                                     : 0;
     // The walk bot's aim error is the only on-target test this mode uses: no extra trace, FOV or visibility pass. A
@@ -167,11 +160,26 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
     const auto now = std::chrono::steady_clock::now();
     const auto verdict = m_spray_gate.update({locked && weapon_ready && input_ready, aim_error,
                                               g_walk_autofire_aim_size.load(std::memory_order_relaxed), start_error,
-                                              keep_error, std::chrono::milliseconds{settle_ms}},
+                                              // The soft hand lets the recoil through a little later.
+                                              keep_error + 1.5f * softness, std::chrono::milliseconds{settle_ms}},
                                              now);
 
+    // Soft Spray: the times below are never quite the same. The tick count is chance enough for that.
+    const auto chance = static_cast<float>((now_ticks / 1000) % 101) * 0.01f;
+    const auto rest = [&]
+    {
+        end_autospray();
+        if (soft)
+            m_spray_press_after =
+                now + std::chrono::milliseconds(static_cast<int>(
+                          static_cast<float>(std::clamp(snapshot->general.m_walk_bot.soft_spray_rest_ms, 0, 1000)) *
+                          (0.7f + 0.6f * chance)));
+    };
     if (m_spray_state == spray_state::idle)
     {
+        // The rest is a rest for the per-shot trigger, too.
+        if (soft && locked && weapon_ready && now < m_spray_press_after)
+            return true;
         if (verdict == spray_gate::verdict::off)
             return false;
         // A lock is not a settled hand: the fight aim can cross the start threshold while it is still swinging onto
@@ -184,6 +192,8 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
         m_spray_state = spray_state::spraying;
         m_spray_weapon = ctx.weapon;
         m_spray_shots = -1;
+        m_spray_fired = 0;
+        m_spray_burst = soft ? burst_shots(snapshot->general.m_walk_bot.soft_spray_burst, chance) : 0;
         m_spray_shot_at = now;
         begin_spray_log();
         m_trigger_held = true;
@@ -199,9 +209,20 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
 
     if (verdict != spray_gate::verdict::hold || ctx.weapon != m_spray_weapon)
     {
-        end_autospray();
+        // Soft Spray: the finger comes off a moment after the enemy is gone, and rests before the next burst. Never while
+        // the walk bot itself has taken the trigger away (menu, knife, flash, another weapon).
+        if (softness > 0.0f && requested && weapon_ready && input_ready && ctx.weapon == m_spray_weapon)
+        {
+            if (m_spray_lift_at == std::chrono::steady_clock::time_point{})
+                m_spray_lift_at =
+                    now + std::chrono::milliseconds(static_cast<int>((50.0f + 80.0f * chance) * softness));
+            if (now < m_spray_lift_at)
+                return true;
+        }
+        rest();
         return false;
     }
+    m_spray_lift_at = {};
     // The button can be up in the game while it counts as held here: a click of the player's own mouse ends with an up,
     // and a press during a draw or a screen change is dropped. Nothing else notices, so the bot stood there aiming with
     // a loaded gun. The shot counter tells: press again when a ready weapon stays silent.
@@ -211,6 +232,8 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
                             : -1;
     if (shots != m_spray_shots || !ctx.weapon_ready)
     {
+        if (m_spray_shots >= 0 && shots > m_spray_shots)
+            m_spray_fired += shots - m_spray_shots;
         m_spray_shots = shots;
         m_spray_shot_at = now;
     }
@@ -218,6 +241,11 @@ bool aimbot_t::update_autospray(const ballistics_t::context& ctx)
     {
         end_autospray();
         m_spray_press_after = now + k_spray_press_gap;
+        return true;
+    }
+    if (m_spray_burst > 0 && m_spray_fired >= m_spray_burst)
+    {
+        rest();
         return true;
     }
     // Another feature may have lifted the shared injected button between ticks; put it back down, and end the session
@@ -235,6 +263,7 @@ void aimbot_t::end_autospray() noexcept
     if (m_spray_state == spray_state::idle)
         return;
     m_spray_state = spray_state::idle;
+    m_spray_lift_at = {};
     m_spray_weapon = 0;
     m_spray_gate.reset();
     // Nothing from this spray may survive into the next one: a pending pixel flushed after the release would move the
@@ -413,8 +442,11 @@ void aimbot_t::write_spray_log() noexcept
         const auto stamp =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
                 .count();
-        const auto path = diagnostics::default_logs_directory() / std::format("spray-{}.csv", stamp);
-        static_cast<void>(platform::windows::write_file_atomically(path, csv));
+        const auto directory = diagnostics::default_logs_directory();
+        static_cast<void>(
+            platform::windows::write_file_atomically(directory / std::format("spray-{}.csv", stamp), csv));
+        // One file per spray adds up to hundreds in an evening.
+        diagnostics::keep_newest_files(directory, L"spray-", L".csv", 50, 25);
     }
     catch (...)
     {
@@ -509,74 +541,6 @@ void aimbot_t::update_revolver_pre_cock(const ballistics_t::context& ctx, const 
     }
 }
 
-// How far the enemy near the crosshair is; 0 when there is none.
-float aimbot_t::crosshair_enemy_distance()
-{
-    constexpr auto k_near = 48.0f; // units between the line of sight and the middle of the body
-    const auto players = game::world().players();
-    if (!players)
-        return 0.0f;
-    const auto eye = game::camera().origin();
-    foundation::vec3 forward{};
-    game::camera().angles().to_directions(&forward, nullptr, nullptr);
-    auto nearest = 0.0f;
-    for (const auto& player : *players)
-    {
-        if (player.health <= 0 || !game::local_player().is_enemy(player.team))
-            continue;
-        const auto to = player.origin + foundation::vec3{0.0f, 0.0f, 40.0f} - eye;
-        const auto along = to.x * forward.x + to.y * forward.y + to.z * forward.z;
-        if (along > 0.0f && (to - forward * along).length() < k_near && (nearest == 0.0f || along < nearest))
-            nearest = along;
-    }
-    return nearest;
-}
-
-// Auto Pistol for the player: left mouse is held and this clicks each time the pistol can fire. The player's own press
-// is the first click; release_finished_press lifts the button once a shot is out, although the finger stays down.
-void aimbot_t::press_auto_pistol(const ballistics_t::context& ctx, const std::chrono::steady_clock::time_point now)
-{
-    const auto revolver = ctx.item_def_idx == k_revolver_item_id;
-    const auto first = !m_pistol_held;
-    m_pistol_held = true;
-    if (!first)
-    {
-        // The R8 can start its pull while the gun is still cocking; the cadence still holds the cycle and release
-        // gaps, so the pull is never the early click that gets voided.
-        const auto ready = ctx.weapon_ready || (revolver && !ctx.is_reloading && ctx.clip != 0);
-        if (!m_pistol_cadence.should_press(ready, m_trigger_held, now) ||
-            (!revolver && !pistol_settled(ctx.debug.accuracy_penalty, crosshair_enemy_distance(),
-                                          now - m_pistol_ready_at, ctx.cycle_time)))
-            return;
-    }
-    else if (m_trigger_held)
-    {
-        return; // the trigger's own click is out; its release lifts the player's press as well
-    }
-    // The player's own press is the first click. Auto Pistol never adds a second down edge for it; it only lifts the
-    // button after the shot so the game can see the next click.
-    if (!first && !m_revolver_pre_cock_down &&
-        !platform::windows::bound_input().pointer(0, 0, platform::windows::pointer_action::primary_down))
-        return;
-    m_revolver_pre_cock_down = false;
-    const auto pawn = game::local_player().pawn();
-    const auto shots =
-        pawn ? game::bound_memory().process.load<std::int32_t>(pawn + SCHEMA("C_CSPlayerPawn", "m_iShotsFired"_id))
-             : -1;
-    cancel_scheduled_trigger();
-    m_trigger_held = true;
-    m_seed_press_active = false;
-    m_revolver_committed = revolver;
-    m_pistol_weapon = ctx.weapon;
-    m_pistol_hold_until = now + pistol_cadence::k_min_hold;
-    m_trigger_press_shots = shots;
-    m_trigger_release_time = now + std::chrono::milliseconds(revolver ? 1200 : 36);
-    m_pistol_cadence.note_down(now);
-    // A press during a cooldown does not fire; arming a whole cycle there would only delay the first timed click.
-    if (first && ctx.weapon_ready)
-        m_pistol_cadence.note_shot(now, ctx.cycle_time);
-}
-
 void aimbot_t::cancel_scheduled_trigger()
 {
     m_trigger_shot_scheduled = false;
@@ -631,14 +595,9 @@ void aimbot_t::release_finished_press(const ballistics_t::context& ctx, const st
     }
 
     const auto context_lost = !ctx.valid && m_seed_press_active;
-    // A pistol click must stay down for at least one full frame, even when the shot counter already moved. A down and
-    // an up inside the same frame are what CS2 drops.
-    if (!context_lost && !m_seed_press_active && ctx.valid &&
-        m_pistol_hold_until.time_since_epoch().count() != 0 && now < m_pistol_hold_until)
-        return;
     if (!context_lost && !command_consumed && now < m_trigger_release_time)
         return;
-    if (command_consumed && !m_pistol_weapon) // Auto Pistol's clicks are not in the trigger log
+    if (command_consumed)
         features::visuals::event_log().mark_latest_trigger_consumed();
     auto& input = platform::windows::bound_input();
     if (m_seed_press_active)
@@ -648,7 +607,6 @@ void aimbot_t::release_finished_press(const ballistics_t::context& ctx, const st
         m_seed_press_active = false;
         m_trigger_press_shots = -1;
         m_revolver_committed = false;
-        m_pistol_hold_until = {};
     }
     else if (input.pointer(0, 0, platform::windows::pointer_action::primary_up) ||
              !input.injected_primary_down())
@@ -658,7 +616,6 @@ void aimbot_t::release_finished_press(const ballistics_t::context& ctx, const st
         m_trigger_held = false;
         m_trigger_press_shots = -1;
         m_revolver_committed = false;
-        m_pistol_hold_until = {};
     }
     else if (!m_seed_press_active && m_trigger_release_time.time_since_epoch().count() != 0 &&
              now - m_trigger_release_time >= std::chrono::milliseconds(750))
@@ -671,7 +628,6 @@ void aimbot_t::release_finished_press(const ballistics_t::context& ctx, const st
         m_trigger_held = false;
         m_trigger_press_shots = -1;
         m_revolver_committed = false;
-        m_pistol_hold_until = {};
         m_trigger_release_time = {};
         cancel_scheduled_trigger();
     }
@@ -803,68 +759,9 @@ void aimbot_t::tick()
     update_revolver_pre_cock(ctx, requested_cfg.triggerbot);
     const auto spray_holds = update_autospray(ctx);
 
-    // An active seed trigger presses from its own thread; Auto Pistol stands down for it.
-    const auto seed_active = trigger_activation_active && !walk_autofire &&
-                             requested_cfg.triggerbot.seed_type != config::combat_profile::seed_mode::none;
-    const auto pistol_out = runtime_config()->general.auto_pistol && auto_pistol_eligible(ctx);
-    const auto pistol_watch = pistol_out && !walk_autofire;
-    platform::windows::bound_input().watch_primary(pistol_watch);
-    const auto pistol_active = pistol_watch && !seed_active && !spray_holds &&
-                               platform::windows::g_watched_primary.load(std::memory_order_acquire) == 1 &&
-                               !game::input_bindings().text_entry_active() && !render::menu_open() &&
-                               render::combat_input_ready();
-    const auto auto_pistol_active = pistol_active;
-    // The shot counter is the only proof the game accepted the last click. Track it for the whole time the pistol is
-    // out, not only while a click is held, so a physical first shot and a short menu or focus flicker keep the timing.
-    if (!pistol_out)
-    {
-        m_pistol_shots = -1;
-        m_pistol_tracked_weapon = 0;
-        m_pistol_held = false;
-        m_pistol_cadence.reset();
-    }
-    else
-    {
-        if (m_pistol_tracked_weapon != ctx.weapon)
-        {
-            m_pistol_tracked_weapon = ctx.weapon;
-            m_pistol_shots = -1;
-            m_pistol_cadence.reset();
-        }
-        const auto pawn = game::local_player().pawn();
-        const auto shots =
-            pawn ? game::bound_memory().process.load<std::int32_t>(pawn + SCHEMA("C_CSPlayerPawn", "m_iShotsFired"_id))
-                 : -1;
-        if (shots >= 0)
-        {
-            if (m_pistol_shots >= 0 && shots > m_pistol_shots)
-                m_pistol_cadence.note_shot(now, ctx.cycle_time);
-            m_pistol_shots = shots;
-        }
-    }
-    // The walk bot's rapid mode includes the R8 so its pull timing and pre-cock stay; only the other pistols use the
-    // cadence there.
-    const auto rapid_pistol_out =
-        walk_autofire && runtime_config()->general.auto_pistol && auto_pistol_eligible(ctx);
-    if (!rapid_pistol_out)
-    {
-        m_rapid_pistol_weapon = 0;
-        m_rapid_pistol_cadence.reset();
-    }
-    else if (m_rapid_pistol_weapon != ctx.weapon)
-    {
-        m_rapid_pistol_weapon = ctx.weapon;
-        m_rapid_pistol_cadence.reset();
-    }
-    if (!ctx.weapon_ready)
-        m_pistol_ready_at = now;
-    // A click ends with the player's hold and with its gun: an R8 pull held on would still fire after the button was
-    // let go, or spray the rifle drawn next.
-    const auto pistol_click_over = m_pistol_weapon != 0 && (!pistol_active || ctx.weapon != m_pistol_weapon);
-
     // The trigger key was let go during a normal press: release and forget it now. A spray is released by
     // update_autospray, which ran above.
-    if (m_trigger_held && !m_seed_press_active && ((!trigger_activation_active && !pistol_active) || pistol_click_over))
+    if (m_trigger_held && !m_seed_press_active && !trigger_activation_active)
     {
         const auto& input = platform::windows::bound_input();
         if (input.pointer(0, 0, platform::windows::pointer_action::primary_up) ||
@@ -874,23 +771,14 @@ void aimbot_t::tick()
             m_trigger_press_shots = -1;
             m_trigger_release_time = {};
             m_revolver_committed = false;
-            m_pistol_hold_until = {};
         }
         cancel_scheduled_trigger();
     }
     if (m_trigger_held)
         release_finished_press(ctx, now);
-    if (!m_trigger_held)
-        m_pistol_weapon = 0;
-    if (pistol_active)
-        press_auto_pistol(ctx, now);
-    else if (pistol_out)
-        // Keep the hold state while the player's finger is still on the mouse, so a one-tick menu/focus flicker does
-        // not turn the next active tick into a fresh first press.
-        m_pistol_held = platform::windows::g_watched_primary.load(std::memory_order_acquire) == 1;
-
+    const auto walk_owns_aim = g_walk_owns_aim.load(std::memory_order_acquire);
     const auto aimbot_requested =
-        requested_cfg.aimbot.enabled &&
+        requested_cfg.aimbot.enabled && !walk_owns_aim &&
         config::combat_profile::activation_active(requested_cfg.aimbot.activation_mode, requested_cfg.aimbot.key);
     if (!aimbot_requested)
     {
@@ -925,7 +813,7 @@ void aimbot_t::tick()
     }
 
     // A shot scheduled by the trigger bot fires on time even without a fresh target list.
-    if (trigger_requested && m_trigger_shot_scheduled && !spray_holds && !auto_pistol_active)
+    if (trigger_requested && m_trigger_shot_scheduled && !spray_holds)
     {
         static const std::vector<game::player_snapshot> no_targets{};
         triggerbot({}, {}, no_targets, requested_cfg.triggerbot);
@@ -993,9 +881,7 @@ void aimbot_t::tick()
         return;
     }
 
-    // While the player holds left mouse with Auto Pistol, its cadence owns the click. Letting the standalone trigger
-    // bot fire between those clicks is how shots went out before the gun was ready.
-    if (!spray_holds && !auto_pistol_active && (cfg.triggerbot.enabled || walk_autofire) &&
+    if (!spray_holds && (cfg.triggerbot.enabled || walk_autofire) &&
         (walk_autofire || cfg.triggerbot.seed_type == config::combat_profile::seed_mode::none))
         triggerbot(frame.eye, frame.view_angles, *frame.targets, cfg.triggerbot);
 
@@ -1003,7 +889,7 @@ void aimbot_t::tick()
         note_view_engaged(m_trigger_target_valid ? m_trigger_target.pawn : 0);
     if (cfg.aimbot.enabled && !m_trigger_held)
     {
-        if (!config::combat_profile::activation_active(cfg.aimbot.activation_mode, cfg.aimbot.key))
+        if (walk_owns_aim || !config::combat_profile::activation_active(cfg.aimbot.activation_mode, cfg.aimbot.key))
             reset_aim_tracking();
         else if (!select_and_aim(frame, cfg, visual_scan_requested, visual_scan_due))
         {
